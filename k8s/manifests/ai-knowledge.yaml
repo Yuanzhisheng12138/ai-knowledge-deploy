@@ -408,10 +408,22 @@ data:
   EMBEDDING_BASE_URL: "http://xinference.example.internal:9997/v1"
   EMBEDDING_MODEL: "bge-m3"
   EMBEDDING_DIM: "1024"
+  EMBEDDING_BATCH_SIZE: "8"
+  EMBEDDING_MAX_RETRIES: "2"
+  EMBEDDING_VERSION: ""
   EMBEDDING_TIMEOUT_SECONDS: "60"
   RERANK_BASE_URL: "http://xinference.example.internal:9997/v1"
   RERANK_MODEL: "bge-reranker-v2-m3"
+  RERANK_REQUIRED: "false"
   RERANK_TIMEOUT_SECONDS: "60"
+  RETRIEVAL_VECTOR_TOP_K: "30"
+  RETRIEVAL_KEYWORD_TOP_K: "30"
+  RETRIEVAL_FUSION_K: "60"
+  RETRIEVAL_RERANK_TOP_N: "5"
+  CHUNK_SIZE_TOKENS: "512"
+  CHUNK_OVERLAP_TOKENS: "64"
+  CHUNK_MAX_RUNES: ""
+  CHUNK_OVERLAP_RUNES: ""
   JWT_TTL_HOURS: "72"
   TASK_POLL_INTERVAL_SECONDS: "2"
 
@@ -520,7 +532,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 9620739131127436b093365d8cf413e91887fd5c76a4da3bd8368c3f381edd18
+        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -649,7 +661,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 9620739131127436b093365d8cf413e91887fd5c76a4da3bd8368c3f381edd18
+        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -763,7 +775,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 9620739131127436b093365d8cf413e91887fd5c76a4da3bd8368c3f381edd18
+        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -865,7 +877,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 9620739131127436b093365d8cf413e91887fd5c76a4da3bd8368c3f381edd18
+        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge

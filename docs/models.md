@@ -70,17 +70,22 @@ Podman machine（4C/6G）上经 qemu 转译的实测结果：
 
 | 项目 | 实测 |
 | --- | --- |
+| 镜像架构 | `xprobe/xinference:latest` 为 **amd64**；容器内 `platform.machine()` 返回 `x86_64` |
 | 容器启动 | 成功，健康检查通过（TCP 9997） |
-| 模型加载 | `bge-m3` 从 modelscope 加载，`launch_builtin_model` 约 65 秒（不含权重下载） |
-| 输出维度 | 1024（与配置一致） |
-| 单条 embedding | **33 秒 / 43 秒**（两次，短文本） |
-| 5 chunk 文档入库 | 约 3 分钟，最终 `ready` |
-| rerank | 尚未加载，延迟未测 |
+| 模型加载 | `bge-m3` 从 modelscope 加载；`/v1/models` 显示 `dimensions: 1024`、`model_engine: sentence_transformers`、`max_tokens: 8192` |
+| 单条 embedding | 首次 15.8s，后续 9.9s（空载、短文本）；负载高时观察过 33–43s |
+| 5 chunk 文档入库 | 从上传到 `ready` 约 144 秒（pending→parsing→chunking→embedding→ready） |
+| 混合检索 | 约 10.2 秒，返回 4 条，top1 正确命中目标正文 |
+| RAG 问答 | 约 18.5 秒，返回 5 条 citations（`page` 均为 `null`） |
+| 内存占用 | Xinference 2.8GB / VM 5.7GB（其余容器合计约 0.4GB） |
+| rerank | **加载失败**（见 5.4），未测得延迟 |
 
-结论：**能用，但只适合低频演示或批量导入**。每次检索/问答前的 query embedding
-也要 30–40 秒，交互式体验不可接受。因此：
+结论：**能用，但只适合低频演示或批量导入**。空载时单条 embedding 约 10–16 秒，
+负载高时可达 30–43 秒；每次检索/问答前的 query embedding 也要这么久，
+交互式体验不可接受。因此：
 
-- 本地演示：保留容器方案即可（compose profile `models`）。
+- 本地演示：保留容器方案即可（compose profile `models`），但要按下面的
+  「慢速环境调参」放大超时、减小批大小。
 - 交互式开发或评估：推荐**宿主机原生运行** Xinference（macOS 原生进程），
   容器通过 `host.containers.internal` 访问：
 
@@ -92,11 +97,44 @@ EMBEDDING_BASE_URL=http://host.containers.internal:9997/v1
 RERANK_BASE_URL=http://host.containers.internal:9997/v1
 ```
 
+**慢速环境调参（不要改默认值）**：默认 `EMBEDDING_TIMEOUT_SECONDS=30`、
+`EMBEDDING_BATCH_SIZE=8` 是为真实部署设定的。qemu 转译环境下建议临时改为：
+
+```bash
+# .env（仅本地慢速环境）
+EMBEDDING_TIMEOUT_SECONDS=300
+EMBEDDING_BATCH_SIZE=2
+```
+
+否则单批请求很容易超过 30 秒被判超时，任务重试 3 次后 `failed`。
+调大超时后，上传文档的等待时间会相应变长（5 chunk 约 2–3 分钟）。
+
 注意把 `host.containers.internal` 加到 `EXTRA_NO_PROXY`（compose 的
 `NO_PROXY` 只列内部服务名与回环地址，不含宿主机别名）。
 
 内存方面：`XINFERENCE_MEMORY_LIMIT` 默认 4g，**不得超过 Podman machine 内存**；
 低于模型需求会导致加载被 OOM kill。
+
+### 5.4 rerank 在 6GB VM 上的实测结论
+
+尝试加载 `bge-reranker-v2-m3`（`xinference launch --model-name bge-reranker-v2-m3
+--model-type rerank`）的结果：
+
+- 加载 **失败**，错误为：`Command '['/usr/local/bin/uv', 'venv', ...]' died with
+  <Signals.SIGSEGV: 11>`，即创建虚拟环境时在 qemu 转译下崩溃，**不是 OOM**；
+- 期间 Xinference 内存峰值约 **3.58GB**，VM 仍剩余约 1.8GB 可用；
+- 失败后模型未出现在 `/v1/models`，`xinference list` 仍只有 `bge-m3`，
+  其它容器未受影响（全部 healthy）。
+
+结论与建议：
+
+1. 6GB VM 上**不要指望同时加载两个模型**；即使内存够，qemu 下 venv/依赖加载也可能崩溃。
+2. 保持 `RERANK_REQUIRED=false`（默认）：rerank 不可用时只记录告警、保留召回顺序，
+   问答不会失败。已实测：rerank 模型缺失时问答仍返回 200，SSE 正常输出
+   `citations` + 359 个 `delta` + `done`。
+3. 需要 rerank 时二选一：提高 VM 内存（并验证能否绕过 venv 崩溃），或改用
+   **宿主机原生 Xinference**（推荐）并把 `RERANK_BASE_URL` 指向
+   `host.containers.internal:9997`。
 
 ## 6. 维度与迁移
 
@@ -130,6 +168,9 @@ RERANK_BASE_URL=http://host.containers.internal:9997/v1
 | embedding 报 `lookup xinference ... no such host` | Xinference 未启动 | `scripts/model-up.sh` |
 | embedding 返回 404 / model not found | UID 不一致 | `xinference list`，对齐 `EMBEDDING_MODEL` |
 | 权重下载超时 | HF 不可达 | 确认 `HF_ENDPOINT`；或 `XINFERENCE_MODEL_SRC=modelscope` |
+| `ModuleNotFoundError: No module named 'sentence_transformers'` | 首次 launch 时依赖尚未装好（qemu 下更常见） | **直接重试一次**；容器内 `python -c "import sentence_transformers"` 正常后再 launch |
+| rerank 加载报 `SIGSEGV` / `uv venv` 崩溃 | qemu 转译创建虚拟环境失败，不是内存不足 | 改用宿主机原生 Xinference，或提高 VM 后重试；保持 `RERANK_REQUIRED=false` 走降级 |
+| embedding 超时 / 文档 failed | 慢速环境下 30 秒不够 | 临时调大 `EMBEDDING_TIMEOUT_SECONDS` 并减小 `EMBEDDING_BATCH_SIZE` |
 | 容器被 OOM kill | 内存上限超过 VM | 降低 `XINFERENCE_MEMORY_LIMIT` 或扩 VM |
 | 宿主机 curl 9997 无响应 | 默认只在内网 | 用 `podman exec` 或临时映射回环端口 |
 | LLM 请求 DNS 超时 | 容器代理被空值覆盖 | 不要声明空 `HTTP_PROXY`，见 [deployment.md](deployment.md) |

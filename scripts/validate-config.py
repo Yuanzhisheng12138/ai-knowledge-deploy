@@ -66,11 +66,23 @@ SERVER_ENV = {
     "EMBEDDING_API_KEY",
     "EMBEDDING_MODEL",
     "EMBEDDING_DIM",
+    "EMBEDDING_BATCH_SIZE",
+    "EMBEDDING_MAX_RETRIES",
+    "EMBEDDING_VERSION",
     "EMBEDDING_TIMEOUT_SECONDS",
     "RERANK_BASE_URL",
     "RERANK_API_KEY",
     "RERANK_MODEL",
+    "RERANK_REQUIRED",
     "RERANK_TIMEOUT_SECONDS",
+    "RETRIEVAL_VECTOR_TOP_K",
+    "RETRIEVAL_KEYWORD_TOP_K",
+    "RETRIEVAL_FUSION_K",
+    "RETRIEVAL_RERANK_TOP_N",
+    "CHUNK_SIZE_TOKENS",
+    "CHUNK_OVERLAP_TOKENS",
+    "CHUNK_MAX_RUNES",
+    "CHUNK_OVERLAP_RUNES",
     "JWT_SECRET",
     "JWT_TTL_HOURS",
     "SERVER_MODE",
@@ -242,6 +254,9 @@ def check_compose(env):
     server_keys = set(server_env) if isinstance(server_env, dict) else set()
     expect(server_keys == SERVER_ENV, "server 环境变量集合与约定完全一致")
     expect("LLM_API_STYLE" in server_keys, "compose server 转发 LLM_API_STYLE")
+    expect("EMBEDDING_BATCH_SIZE" in server_keys, "compose server 转发 EMBEDDING_BATCH_SIZE")
+    expect(server_env.get("EMBEDDING_BATCH_SIZE") == "${EMBEDDING_BATCH_SIZE:-8}", "EMBEDDING_BATCH_SIZE 默认 8")
+    expect("RERANK_REQUIRED" in server_keys, "compose server 转发 RERANK_REQUIRED")
     if server_keys != SERVER_ENV:
         fail("缺失: {} / 多出: {}".format(sorted(SERVER_ENV - server_keys), sorted(server_keys - SERVER_ENV)))
 
@@ -502,6 +517,8 @@ def check_rendered_chart(default_docs, full_docs):
         expect(data.get("LLM_API_STYLE") == "chat", "渲染出的 ConfigMap 包含 LLM_API_STYLE=chat")
         expect(data.get("EMBEDDING_DIM") == "1024", "渲染出的 ConfigMap EMBEDDING_DIM=1024")
         expect(data.get("EMBEDDING_MODEL") == "bge-m3", "渲染出的 ConfigMap EMBEDDING_MODEL=bge-m3")
+        expect(data.get("EMBEDDING_BATCH_SIZE") == "8", "渲染出的 ConfigMap EMBEDDING_BATCH_SIZE=8")
+        expect(data.get("RERANK_REQUIRED") == "false", "渲染出的 ConfigMap RERANK_REQUIRED=false")
         expect(
             data.get("EMBEDDING_BASE_URL", "").endswith("/v1"),
             "渲染出的 EMBEDDING_BASE_URL 以 /v1 结尾",
@@ -634,6 +651,8 @@ def check_helm(values):
     expect(values.get("config", {}).get("llm", {}).get("apiStyle") == "chat", "helm config.llm.apiStyle 默认 chat")
     expect(values.get("config", {}).get("s3", {}).get("autoCreateBucket") == "true", "helm 默认 S3_AUTO_CREATE_BUCKET=true")
     expect(values.get("config", {}).get("embedding", {}).get("dim") == "1024", "helm EMBEDDING_DIM 默认 1024")
+    expect(values.get("config", {}).get("embedding", {}).get("batchSize") == "8", "helm EMBEDDING_BATCH_SIZE 默认 8")
+    expect(values.get("config", {}).get("rerank", {}).get("required") == "false", "helm RERANK_REQUIRED 默认 false")
     expect(values.get("config", {}).get("embedding", {}).get("model") == "bge-m3", "helm EMBEDDING_MODEL 默认 bge-m3")
     expect(
         values.get("config", {}).get("rerank", {}).get("model") == "bge-reranker-v2-m3",

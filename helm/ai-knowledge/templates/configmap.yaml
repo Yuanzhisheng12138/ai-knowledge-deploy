@@ -39,9 +39,21 @@ data:
   EMBEDDING_BASE_URL: {{ include "ai-knowledge.embeddingBaseUrl" . | quote }}
   EMBEDDING_MODEL: {{ .Values.config.embedding.model | quote }}
   EMBEDDING_DIM: {{ .Values.config.embedding.dim | quote }}
+  EMBEDDING_BATCH_SIZE: {{ .Values.config.embedding.batchSize | quote }}
+  EMBEDDING_MAX_RETRIES: {{ .Values.config.embedding.maxRetries | quote }}
+  EMBEDDING_VERSION: {{ .Values.config.embedding.version | quote }}
   EMBEDDING_TIMEOUT_SECONDS: {{ .Values.config.embedding.timeoutSeconds | quote }}
   RERANK_BASE_URL: {{ include "ai-knowledge.rerankBaseUrl" . | quote }}
   RERANK_MODEL: {{ .Values.config.rerank.model | quote }}
+  RERANK_REQUIRED: {{ .Values.config.rerank.required | quote }}
   RERANK_TIMEOUT_SECONDS: {{ .Values.config.rerank.timeoutSeconds | quote }}
+  RETRIEVAL_VECTOR_TOP_K: {{ .Values.config.retrieval.vectorTopK | quote }}
+  RETRIEVAL_KEYWORD_TOP_K: {{ .Values.config.retrieval.keywordTopK | quote }}
+  RETRIEVAL_FUSION_K: {{ .Values.config.retrieval.fusionK | quote }}
+  RETRIEVAL_RERANK_TOP_N: {{ .Values.config.retrieval.rerankTopN | quote }}
+  CHUNK_SIZE_TOKENS: {{ .Values.config.chunk.sizeTokens | quote }}
+  CHUNK_OVERLAP_TOKENS: {{ .Values.config.chunk.overlapTokens | quote }}
+  CHUNK_MAX_RUNES: {{ .Values.config.chunk.maxRunes | quote }}
+  CHUNK_OVERLAP_RUNES: {{ .Values.config.chunk.overlapRunes | quote }}
   JWT_TTL_HOURS: {{ .Values.config.jwt.ttlHours | quote }}
   TASK_POLL_INTERVAL_SECONDS: {{ .Values.config.task.pollIntervalSeconds | quote }}

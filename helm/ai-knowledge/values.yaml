@@ -310,11 +310,27 @@ config:
     # bge-m3 为 1024 维；server 初始迁移按 1536 建表，
     # chart 会在 dim != 1536 时通过 dimension Job 自动调整空表。
     dim: "1024"
+    batchSize: "8"
+    maxRetries: "2"
+    version: ""
     timeoutSeconds: "60"
   rerank:
     baseUrl: ""
     model: bge-reranker-v2-m3
+    # true: 重排失败即报错；false（默认）: 降级为原召回顺序
+    required: "false"
     timeoutSeconds: "60"
+  retrieval:
+    vectorTopK: "30"
+    keywordTopK: "30"
+    fusionK: "60"
+    rerankTopN: "5"
+  chunk:
+    sizeTokens: "512"
+    overlapTokens: "64"
+    # 非空时按字符数覆盖 token 配置（高级用法）
+    maxRunes: ""
+    overlapRunes: ""
   s3:
     bucket: ai-knowledge
     region: ""

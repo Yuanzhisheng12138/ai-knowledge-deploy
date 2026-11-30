@@ -201,3 +201,108 @@ podman exec ai-knowledge_server_1 sh -c 'http_proxy= HTTP_PROXY= wget -qO- -T 3 
 | 上传 413 | Nginx/Ingress 与 `PARSER_MAX_FILE_SIZE_MB` 不一致 |
 | SSE 不流式 | 网关或中间层缓冲未关闭 |
 | 外部 LLM 解析超时 | 容器缺少代理（compose 覆盖了注入值） |
+| `type "vector" does not exist` | 使用了非 pgvector 镜像，或旧数据卷未初始化扩展 |
+| 镜像拉取被拒绝 / 超时 | 用镜像站前缀拉取后打回原名；MinIO 用回退镜像 |
+
+### 7.1 Podman 已知问题
+
+| 现象 | 原因 / 处理 |
+| --- | --- |
+| `podman compose` 报找不到 provider | 未装 docker-compose；直接用 `python3 -m podman_compose` |
+| 构建时 `FROM ... docker.io` 超时 | 未给镜像站镜像打 `docker.io/...` 标签，按 1.2 补 tag |
+| MinIO 起不来 | 官方镜像不可达；用 `scripts/podman/minio-fallback.Dockerfile` |
+| 上传文档一直 `pending` | 缺 worker；确认 `worker` 容器健康 |
+| nginx 报 `proxy_pass cannot have URI part ... in named location` | `@spa_fallback` 需 `rewrite ... break`，当前配置已修复 |
+| 旧版 podman-compose 忽略 `depends_on` 条件 | 升级到 1.6+，或按 postgres/minio → parser → server/worker → web → nginx 顺序启动 |
+
+## 8. 环境变量参考
+
+完整清单与注释见 `.env.example`；K8s 侧见 `helm/ai-knowledge/values.yaml`。
+核心变量：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `IMAGE_TAG` | `latest` | 三个应用镜像的 tag，生产必须固定 |
+| `GATEWAY_PORT` | `8080` | 宿主机对外端口，容器内固定 80 |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `ai_knowledge` / 占位符 / `ai_knowledge` | 数据库初始化账号 |
+| `DATABASE_URL` | `postgres://...@postgres:5432/ai_knowledge` | server 连接串，改密码需同步 |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | 占位符 | MinIO 管理员账号 |
+| `S3_ENDPOINT` | `http://minio:9000` | 支持带/不带 scheme；无 scheme 由 server 推断 TLS |
+| `S3_BUCKET` | `ai-knowledge` | 桶名 |
+| `S3_AUTO_CREATE_BUCKET` | `true` | 启动时幂等确保桶存在（失败只告警） |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | 占位符 | 应用访问密钥 |
+| `PARSER_BASE_URL` | `http://parser:8090` | server 调用 parser |
+| `JWT_SECRET` | 占位符 | **必须替换** |
+| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | 空 | OpenAI 兼容 LLM |
+| `LLM_API_STYLE` | `chat` | `chat` 或 `responses` |
+| `EMBEDDING_BASE_URL` | `http://xinference:9997/v1` | 向量化端点（含 `/v1`） |
+| `EMBEDDING_MODEL` | `bge-m3` | 与 `--model-uid` 一致 |
+| `EMBEDDING_DIM` | `1024` | 必须与数据库 `vector(N)` 一致 |
+| `EMBEDDING_BATCH_SIZE` | `8` | 单次向量化条数；慢速环境建议 1–2 |
+| `EMBEDDING_TIMEOUT_SECONDS` | `30` | 慢速环境可临时调大，见 [models.md](models.md) |
+| `RERANK_BASE_URL` / `RERANK_MODEL` | Xinference / `bge-reranker-v2-m3` | 重排服务 |
+| `RERANK_REQUIRED` | `false` | true 时重排失败即报错；false 降级保留召回顺序 |
+| `RETRIEVAL_*` | 30/30/60/5 | 向量/关键词 Top-K、融合常数、重排保留数 |
+| `CHUNK_*` | 512/64 | 切分大小与重叠；`*_RUNES` 非空时按字符覆盖 |
+| `XINFERENCE_IMAGE` | `docker.m.daocloud.io/xprobe/xinference:latest` | 本地模型镜像 |
+| `XINFERENCE_MEMORY_LIMIT` | `4g` | 不得超过 VM 内存 |
+| `HF_ENDPOINT` | `https://hf-mirror.com` | 权重下载源 |
+| `PARSER_MAX_FILE_SIZE_MB` | `100` | 与 Nginx/Ingress 上传上限一致 |
+| `PARSER_TEMP_DIR` / `PARSER_LOG_LEVEL` | `/data/documents` / `info` | parser 临时目录与日志级别 |
+| `BACKUP_DIR` / `BACKUP_KEEP` | `./data/backups` / `7` | 备份目录与保留份数 |
+| `EXTRA_NO_PROXY` | 空 | 追加企业域名到 `NO_PROXY` |
+
+> parser 只识别 `PARSER_` 前缀变量；写成 `PORT` / `MAX_UPLOAD_MB` 会被静默忽略。
+> server 的全部 `applyEnv` 变量（44 个）均已转发，`SERVER_PORT` 因端口固定不转发。
+
+## 9. 固定镜像版本
+
+```bash
+# .env
+IMAGE_TAG=2024.11.30-1
+MINIO_IMAGE_TAG=RELEASE.2024-09-13T20-26-02Z
+NGINX_IMAGE_TAG=1.27-alpine
+```
+
+CI 把同一 tag 推给三个应用镜像，部署侧只改一行；`latest` 仅用于本地联调。
+私有仓库可在 `image:` 前加前缀，或先 `docker tag` 成同名本地镜像；
+不要改写 `ai-knowledge-*` 基础命名，否则 Helm values 与文档不一致。
+
+## 10. 日常运维与备份
+
+```bash
+scripts/dev-up.sh                # 启动并等待健康（Docker）
+scripts/dev-down.sh              # 停止（保留卷）
+scripts/dev-down.sh --volumes    # 停止并删除卷（危险）
+scripts/backup-db.sh             # 备份到 ./data/backups
+scripts/backup-db.sh --dir /backup --keep 14
+```
+
+Podman 等价备份：
+
+```bash
+podman exec -T ai-knowledge_postgres_1 \
+  pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --clean --if-exists \
+  | gzip -9 > "backup-$(date +%Y%m%d-%H%M%S).sql.gz"
+```
+
+cron 示例：
+
+```cron
+0 3 * * * cd /opt/ai-knowledge-deploy && ./scripts/backup-db.sh >> ./data/backup.log 2>&1
+```
+
+`backup-db.sh` 不覆盖对象存储；生产用云版本控制/跨区域复制，或定期 `mc mirror`。
+
+## 11. 配置自检（无需集群）
+
+```bash
+python3 -m pip install pyyaml
+python3 scripts/validate-config.py    # 结构、变量一致性、探针、chart 断言
+bash -n scripts/*.sh
+shellcheck -x scripts/*.sh
+helm lint helm/ai-knowledge --strict
+helm template ai-knowledge helm/ai-knowledge >/dev/null
+```
+
+CI 会额外对四组 values 渲染并做 Kubernetes 1.29 strict schema 校验。
