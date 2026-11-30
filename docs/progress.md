@@ -77,8 +77,9 @@
 - **Xinference 在 arm64 上可用但很慢**：镜像为 linux/amd64，经 qemu 转译可以启动、
   加载 `bge-m3`（1024 维）并完成入库；但单条 embedding 需 33–43 秒，
   5 个 chunk 的文档入库约 3 分钟。适合低频演示/批量导入，不适合交互式检索。
-  `bge-reranker-v2-m3` 尚未加载，rerank 的实际延迟未测。交互式场景建议改用
-  宿主机原生运行（见 [models.md](models.md) 5.3）。
+  `bge-reranker-v2-m3` 实测加载失败（`uv venv` 在 qemu 下 SIGSEGV，内存峰值
+  3.58GB，非 OOM）；`RERANK_REQUIRED=false` 时问答正常降级。交互式与 rerank
+  场景建议改用宿主机原生运行（见 [models.md](models.md) 5.3/5.4）。
 - **真实 Kubernetes 集群**：没有集群，chart 仅通过 lint/template/schema 验证，
   未执行 `kubectl apply`；NetworkPolicy 的 CNI 行为、HPA 扩缩、PVC 绑定、
   Ingress/TLS、IRSA 均未验证。
@@ -98,8 +99,8 @@
 
 ## 5. 下一步建议
 
-1. 实测 rerank 延迟，并决定交互式场景是否切到「宿主机原生 Xinference」；
-   当前 qemu 方案可用但单条 embedding 30–40 秒。
+1. 决定是否切换到「宿主机原生 Xinference」：qemu 下 rerank 无法加载，
+   单条 embedding 10–43 秒（随负载波动）。
 2. 在真实集群跑一次完整安装（含迁移 hook、bucket-init、Ingress、TLS）。
 3. 建立 RAG 评测集，量化 rerank 与 chunk 策略收益。
 4. 补齐 RBAC 与审计，满足企业场景。
