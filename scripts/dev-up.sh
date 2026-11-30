@@ -6,7 +6,7 @@
 #   scripts/dev-up.sh [--build-local] [--no-wait] [--timeout SECONDS] [--env-file PATH]
 #
 # 选项:
-#   --build-local     使用 docker-compose.build.yml 从同级仓库构建镜像
+#   --build-local     使用 compose build 段从同级仓库构建镜像（需三个仓库同级）
 #   --no-wait         只启动，不等待健康检查
 #   --timeout SECONDS 等待健康检查的超时时间（默认 240 秒）
 #   --env-file PATH   指定 env 文件（默认 .env）
@@ -22,7 +22,7 @@ usage() {
 用法: scripts/dev-up.sh [--build-local] [--no-wait] [--timeout SECONDS] [--env-file PATH]
 
 选项:
-  --build-local     使用 docker-compose.build.yml 从同级仓库构建镜像
+  --build-local     使用 compose build 段从同级仓库构建镜像（需三个仓库同级）
   --no-wait         只启动，不等待健康检查
   --timeout SECONDS 等待健康检查的超时时间（默认 240 秒）
   --env-file PATH   指定 env 文件（默认 .env）
@@ -107,9 +107,6 @@ source "${env_path}"
 set +a
 
 compose=(docker compose --env-file "${ENV_FILE}" -f docker-compose.yml)
-if [[ ${BUILD_LOCAL} -eq 1 ]]; then
-  compose+=(-f docker-compose.build.yml)
-fi
 
 # 本地构建时不需要预先检查镜像；否则镜像必须由各应用仓库构建并存在本地/仓库中
 if [[ ${BUILD_LOCAL} -eq 0 ]]; then
@@ -151,7 +148,7 @@ if [[ ${WAIT} -eq 0 ]]; then
   exit 0
 fi
 
-services=(postgres minio parser server web nginx)
+services=(postgres minio parser server worker web nginx)
 echo
 echo "等待健康检查（超时 ${TIMEOUT}s）..."
 

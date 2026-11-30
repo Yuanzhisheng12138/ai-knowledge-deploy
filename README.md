@@ -16,6 +16,9 @@ flowchart LR
     Server -->|"DATABASE_URL"| Postgres[(PostgreSQL 16<br/>+ pgvector)]
     Server -->|"S3_*"| MinIO[(MinIO<br/>S3 兼容)]
     Server -->|"LLM / Embedding / Rerank"| Model[外部模型服务]
+    Worker[worker<br/>异步任务] -->|"领取 document_tasks"| Postgres
+    Worker -->|"PARSER_BASE_URL"| Parser
+    Worker -->|"S3_*"| MinIO
     Parser -.->|"解析临时文件"| DocData[(docdata 卷)]
 ```
 
@@ -32,8 +35,7 @@ flowchart LR
 
 ```text
 ai-knowledge-deploy/
-├── docker-compose.yml          # 单机编排：web/server/parser/postgres/minio/nginx
-├── docker-compose.build.yml    # 可选：本地从同级仓库构建镜像
+├── docker-compose.yml          # 单机编排：web/server/worker/parser/postgres/minio/nginx
 ├── .env.example                # 环境变量模板（复制为 .env 后修改）
 ├── nginx/
 │   ├── nginx.conf              # 全局配置：gzip、上传上限、日志
@@ -118,15 +120,20 @@ docker run --rm --network ai-knowledge \
 
 ### 4. 执行数据库迁移
 
-迁移文件由 server 仓库维护，默认使用 golang-migrate 容器执行：
+迁移文件由 server 仓库维护，脚本默认直接运行 server 镜像内的 `/usr/local/bin/migrate`
+（读取 `DATABASE_URL`，执行镜像内 `/app/migrations`）：
 
 ```bash
+scripts/db-migrate.sh
+# 只打印将执行的命令：
+scripts/db-migrate.sh --dry-run
+# 使用宿主机上的迁移目录（挂载到容器 /migrations）：
 scripts/db-migrate.sh --dir ../ai-knowledge-server/migrations
-# 仅演练命令：
-scripts/db-migrate.sh --dir ../ai-knowledge-server/migrations --dry-run
-# 若 server 镜像内置迁移子命令：
-scripts/db-migrate.sh --runner server
+# 必须使用 golang-migrate 容器时（需可拉取 migrate/migrate）：
+scripts/db-migrate.sh --runner golang-migrate --dir ../ai-knowledge-server/migrations
 ```
+
+脚本会自动探测 `podman` 或 `docker`，也可用 `CONTAINER_RUNTIME=podman` 强制指定。
 
 ### 5. 配置模型服务
 
@@ -167,9 +174,9 @@ docker compose restart server
 | `PARSER_ENABLE_DOCLING` | `false` | 是否启用 Docling 高级解析 |
 | `PARSER_TEMP_DIR` | `/data/documents` | parser 临时目录（compose/Helm 均挂载 docdata 到此路径） |
 | `PARSER_LOG_LEVEL` | `info` | parser 日志级别 |
+| `BACKUP_DIR` / `BACKUP_KEEP` | `./data/backups` / `7` | 备份目录与保留份数 |
 
 > parser 的 pydantic settings 使用 `env_prefix=PARSER_`，只识别上表中的 `PARSER_*` 变量；写成 `PORT` / `MAX_UPLOAD_MB` / `ENABLE_DOCLING` 会被静默忽略。
-| `BACKUP_DIR` / `BACKUP_KEEP` | `./data/backups` / `7` | 备份目录与保留份数 |
 
 ## 日常运维
 
@@ -181,6 +188,15 @@ scripts/backup-db.sh             # 备份数据库到 ./data/backups
 scripts/backup-db.sh --dir /backup --keep 14
 ```
 
+> 以上脚本面向 Docker。Podman 环境请使用 Podman 部署章节的 `podman-compose` 命令；
+> 备份的等价写法：
+>
+> ```bash
+> podman exec -T ai-knowledge_postgres_1 \
+>   pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --clean --if-exists \
+>   | gzip -9 > "backup-$(date +%Y%m%d-%H%M%S).sql.gz"
+> ```
+
 备份建议加入 cron（按服务器时区）：
 
 ```cron
@@ -188,6 +204,144 @@ scripts/backup-db.sh --dir /backup --keep 14
 ```
 
 对象存储数据不在 `backup-db.sh` 范围内。生产环境请使用云对象存储的版本控制/跨区域复制，或定期用 `mc mirror` 同步 MinIO 数据。
+
+## Podman 部署（macOS，无 Docker）
+
+已在 macOS + Podman 5.8.2（arm64 Podman machine）+ podman-compose 1.6.0 上实测跑通。
+Docker 与 Podman 二选一即可，下面的命令不依赖 `docker`。
+
+### 1. 安装 compose provider
+
+```bash
+python3 -m pip install --user podman-compose
+export PATH="$HOME/Library/Python/3.9/bin:$PATH"     # 或直接使用 python3 -m podman_compose
+podman-compose --version
+```
+
+`podman compose` 需要额外 provider；本仓库直接使用独立的 `podman-compose`。
+
+### 2. 准备基础镜像（受限网络）
+
+Docker Hub 不可达时，从可用镜像站拉取并打回原名，Dockerfile 与 compose 无需改动：
+
+```bash
+for img in golang:1.23-alpine alpine:3.20 node:20-alpine nginx:1.27-alpine python:3.12-slim; do
+  podman pull "docker.m.daocloud.io/library/$img"
+  podman tag "docker.m.daocloud.io/library/$img" "docker.io/library/$img"
+done
+
+podman pull docker.m.daocloud.io/pgvector/pgvector:pg16
+podman tag docker.m.daocloud.io/pgvector/pgvector:pg16 docker.io/pgvector/pgvector:pg16
+```
+
+MinIO 官方镜像在实测镜像站不可用，Harbor 上的 `library/minio:latest` 只有 linux/amd64，
+在 arm64 Podman machine 的 qemu 下会崩溃。本地联调可使用仓库提供的 arm64 回退镜像
+（从 Bitnami legacy 镜像提取官方 MinIO 二进制）：
+
+```bash
+podman pull docker.m.daocloud.io/bitnamilegacy/minio:latest
+podman build -f scripts/podman/minio-fallback.Dockerfile -t minio/minio:latest scripts/podman
+```
+
+生产环境请使用官方 `minio/minio` 镜像或云对象存储。
+
+### 3. 构建应用镜像
+
+compose 已为 web / server / parser 提供 build 段（context 指向同级仓库）：
+
+```bash
+podman-compose build
+# 等价的手动方式：
+podman build -t ai-knowledge-server:latest ../ai-knowledge-server
+podman build -t ai-knowledge-parser:latest ../ai-knowledge-parser
+podman build -t ai-knowledge-web:latest ../ai-knowledge-web
+```
+
+> server 构建默认走 `GOPROXY=https://goproxy.cn,direct`（见 server 仓库 Dockerfile），
+> 无法直连 proxy.golang.org 时也能完成 `go mod download`。
+
+### 4. 配置并启动
+
+```bash
+cp .env.example .env
+# 修改 JWT_SECRET / POSTGRES_PASSWORD / MINIO_ROOT_PASSWORD，必要时改 GATEWAY_PORT
+scripts/check-env.sh
+
+podman-compose up -d --no-build
+podman ps --format '{{.Names}}\t{{.Status}}'
+```
+
+`depends_on` 的 `condition: service_healthy` 在 podman-compose 1.6 中可用：
+postgres/minio 健康后再启动 parser，随后 server/worker、web，最后 nginx。
+
+### 5. 初始化数据库与对象桶
+
+```bash
+scripts/db-migrate.sh          # 自动探测 podman，使用 server 镜像内的 migrate
+```
+
+桶不会自动创建。没有 `mc` 镜像时可用 boto3（也可在 MinIO Console 手动创建）：
+
+```bash
+python3 -m pip install --user boto3
+python3 - <<'PY'
+import boto3
+from pathlib import Path
+env = dict(
+    line.split("=", 1) for line in Path(".env").read_text().splitlines()
+    if line and not line.startswith("#") and "=" in line
+)
+s3 = boto3.client(
+    "s3", endpoint_url="http://127.0.0.1:9000",
+    aws_access_key_id=env["S3_ACCESS_KEY"],
+    aws_secret_access_key=env["S3_SECRET_KEY"],
+    region_name="us-east-1",
+)
+try:
+    s3.create_bucket(Bucket=env["S3_BUCKET"])
+except s3.exceptions.BucketAlreadyOwnedByYou:
+    pass
+print(sorted(b["Name"] for b in s3.list_buckets()["Buckets"]))
+PY
+```
+
+### 6. 访问与停止
+
+- 前端：`http://localhost:8080`（`GATEWAY_PORT` 可改）
+- 网关健康：`http://localhost:8080/healthz`
+- MinIO Console：`http://localhost:9001`（仅本机）
+- PostgreSQL：`127.0.0.1:5432`（仅本机）
+
+> server 的存活探针是容器内 `GET /health`，不经过网关；网关 `/api/v1/health`
+> 会返回 404（`/api/v1` 分组内没有 health 路由），这是符合当前 API 契约的行为。
+
+停止：
+
+```bash
+podman-compose down        # 停止容器，保留 pgdata/miniodata/docdata 命名卷
+podman-compose down -v     # 连同数据卷一起删除（不可恢复，先备份）
+podman machine stop        # 停止 Podman 虚拟机；所有容器随之停止，再次使用需 podman machine start
+```
+
+> 本机 `podman machine list` 可能为空，但 `podman-machine-default` 连接仍可用；
+> **不要重复执行 `podman machine init`**，否则会创建第二台虚拟机。
+
+实测结果（Podman 5.8.2 / podman-compose 1.6.0）：7 个容器均为 healthy；
+`db-migrate.sh` 幂等通过；数据库存在 `vector 0.8.7`、`pg_trgm`、11 张表与
+HNSW 余弦索引；上传文档可从 `pending` 流转到 `ready`（配置 Embedding 时）或
+明确失败（未配置 Embedding 时）；网关 SSE、静态资源与 SPA 回退均正常。
+
+### Podman 已知问题
+
+| 现象 | 原因 / 处理 |
+| --- | --- |
+| `podman compose` 报找不到 provider | 未安装 docker-compose；直接用 `podman-compose` 命令（本仓库方案） |
+| 构建时报 `FROM ... docker.io` 超时 | 未给镜像站镜像打 `docker.io/...` 标签；按第 2 步补 tag，或用 `--pull=never` |
+| MinIO 容器起不来 / 拉取被拒绝 | 官方镜像不可达；使用 `scripts/podman/minio-fallback.Dockerfile`，或改用云对象存储 |
+| 上传的文档一直是 `pending` | 缺少 worker 进程；compose 已包含 `worker` 服务，确认其健康状态 |
+| 文档状态 `failed`，错误含 `embedding: service is not configured` | 未配置 Embedding；配置 `EMBEDDING_*` 后重启 server 与 worker |
+| nginx 启动报 `proxy_pass cannot have URI part ... in named location` | 已在 `nginx/conf.d/default.conf` 用 `rewrite ... break` 修复；旧版本配置需同步 |
+| 旧版 podman-compose 忽略 `depends_on` 条件 | 升级到 1.6+，或按 postgres/minio → parser → server/worker → web → nginx 顺序分步启动 |
 
 ## 固定镜像版本
 

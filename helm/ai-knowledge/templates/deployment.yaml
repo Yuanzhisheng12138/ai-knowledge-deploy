@@ -115,6 +115,63 @@ spec:
       {{- end }}
 {{- end }}
 ---
+{{- if .Values.worker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-worker
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      containers:
+        # 与 server 同镜像，覆盖入口为 worker 二进制
+        - name: worker
+          image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.server.image.repository "tag" .Values.server.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          command: ["/usr/local/bin/worker"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "ai-knowledge.fullname" . }}-config
+            - secretRef:
+                name: {{ include "ai-knowledge.secretName" . }}
+          readinessProbe:
+            exec:
+              command: ["pgrep", "-f", "/usr/local/bin/worker"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["pgrep", "-f", "/usr/local/bin/worker"]
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+      {{- with .Values.worker.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.worker.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+---
 {{- if .Values.parser.enabled }}
 apiVersion: apps/v1
 kind: Deployment

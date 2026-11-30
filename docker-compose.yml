@@ -22,12 +22,36 @@ x-healthcheck-defaults: &healthcheck-defaults
   retries: 5
   start_period: 20s
 
+# server / worker 共用同一份环境变量，避免两处漂移
+x-server-environment: &server-environment
+  DATABASE_URL: ${DATABASE_URL}
+  S3_ENDPOINT: ${S3_ENDPOINT}
+  S3_BUCKET: ${S3_BUCKET}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+  S3_SECRET_KEY: ${S3_SECRET_KEY}
+  PARSER_BASE_URL: ${PARSER_BASE_URL}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+  EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
+  RERANK_BASE_URL: ${RERANK_BASE_URL:-}
+  RERANK_API_KEY: ${RERANK_API_KEY:-}
+  RERANK_MODEL: ${RERANK_MODEL:-}
+  JWT_SECRET: ${JWT_SECRET}
+
 services:
   # ---------------------------------------------------------------------------
   # web：Vue 构建产物 + Nginx 静态服务，容器内监听 80
   # ---------------------------------------------------------------------------
   web:
     image: ai-knowledge-web:${IMAGE_TAG:-latest}
+    # 本地/Podman 联调：podman-compose build 或 scripts 会从同级仓库构建镜像
+    build:
+      context: ../ai-knowledge-web
+      dockerfile: Dockerfile
     restart: unless-stopped
     healthcheck:
       <<: *healthcheck-defaults
@@ -42,25 +66,11 @@ services:
   # ---------------------------------------------------------------------------
   server:
     image: ai-knowledge-server:${IMAGE_TAG:-latest}
+    build:
+      context: ../ai-knowledge-server
+      dockerfile: Dockerfile
     restart: unless-stopped
-    environment:
-      DATABASE_URL: ${DATABASE_URL}
-      S3_ENDPOINT: ${S3_ENDPOINT}
-      S3_BUCKET: ${S3_BUCKET}
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY}
-      PARSER_BASE_URL: ${PARSER_BASE_URL}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
-      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
-      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
-      EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
-      RERANK_BASE_URL: ${RERANK_BASE_URL:-}
-      RERANK_API_KEY: ${RERANK_API_KEY:-}
-      RERANK_MODEL: ${RERANK_MODEL:-}
-      JWT_SECRET: ${JWT_SECRET}
+    environment: *server-environment
     depends_on:
       postgres:
         condition: service_healthy
@@ -79,10 +89,38 @@ services:
       - ai-knowledge
 
   # ---------------------------------------------------------------------------
+  # worker：server 镜像内的异步任务进程（cmd/worker）
+  # 负责领取 document_tasks -> 调用 parser -> embedding -> 写入 chunks。
+  # 没有 worker，上传的文档会一直停留在 pending。
+  # ---------------------------------------------------------------------------
+  worker:
+    image: ai-knowledge-server:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    # server 镜像的 ENTRYPOINT 是 api，这里改为 worker 二进制
+    entrypoint: ["/usr/local/bin/worker"]
+    environment: *server-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      parser:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "pgrep -f /usr/local/bin/worker >/dev/null || exit 1"]
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # ---------------------------------------------------------------------------
   # parser：Python FastAPI 解析服务，容器内监听 8090，仅供 server 内网调用
   # ---------------------------------------------------------------------------
   parser:
     image: ai-knowledge-parser:${IMAGE_TAG:-latest}
+    build:
+      context: ../ai-knowledge-parser
+      dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       # parser 的 pydantic settings 使用 env_prefix=PARSER_，

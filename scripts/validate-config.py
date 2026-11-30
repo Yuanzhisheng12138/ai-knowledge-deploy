@@ -29,7 +29,7 @@ except ImportError:  # pragma: no cover - 环境问题
 
 ROOT = Path(__file__).resolve().parent.parent
 
-EXPECTED_SERVICES = {"web", "server", "parser", "postgres", "minio", "nginx"}
+EXPECTED_SERVICES = {"web", "server", "worker", "parser", "postgres", "minio", "nginx"}
 
 SERVER_ENV = {
     "DATABASE_URL",
@@ -175,11 +175,14 @@ def check_compose(env):
     if undeclared:
         fail("未在 .env.example 声明: {}".format(", ".join(undeclared)))
 
-    expect("build:" not in raw, "主 compose 不包含 build（镜像由应用仓库构建）")
+    expect("build:" in raw, "compose 提供可选 build 段（可从同级仓库构建）")
     for name in ("web", "server", "parser"):
         image = services.get(name, {}).get("image", "")
         expect("${IMAGE_TAG:-latest}" in image, "{} 镜像使用 IMAGE_TAG 变量".format(name))
         expect(image.startswith("ai-knowledge-{}".format(name)), "{} 镜像名为约定值".format(name))
+        build = services.get(name, {}).get("build", {})
+        expect(build.get("context") == "../ai-knowledge-{}".format(name), "{} build context 指向同级仓库".format(name))
+        expect(build.get("dockerfile") == "Dockerfile", "{} 使用仓库根目录 Dockerfile".format(name))
 
     postgres_image = services.get("postgres", {}).get("image")
     expect(postgres_image == "pgvector/pgvector:pg16", "postgres 使用 pgvector/pgvector:pg16")
@@ -236,6 +239,7 @@ def check_compose(env):
         "postgres": "pg_isready",
         "minio": "/minio/health/live",
         "nginx": "/healthz",
+        "worker": "pgrep -f /usr/local/bin/worker",
     }
     for name, fragment in expected_probe.items():
         healthcheck = services.get(name, {}).get("healthcheck")
@@ -315,13 +319,14 @@ def check_helm(values):
     if values is None:
         return
 
-    for key in ("web", "server", "parser", "postgresql", "minio", "ingress", "secret", "config"):
+    for key in ("web", "server", "worker", "parser", "postgresql", "minio", "ingress", "secret", "config"):
         expect(key in values, "values 包含 {} 配置".format(key))
 
     expect(values.get("postgresql", {}).get("enabled") is False, "postgresql 默认不内置（生产用托管）")
     expect(values.get("minio", {}).get("enabled") is False, "minio 默认不内置（生产用托管）")
     expect(values.get("ingress", {}).get("enabled") is False, "ingress 默认关闭")
     expect(values.get("secret", {}).get("create") is False, "secret 默认不创建（避免占位符入库）")
+    expect(values.get("worker", {}).get("enabled") is True, "worker 默认启用（异步文档处理）")
 
     expect(values.get("server", {}).get("port") == 8080, "server 端口 8080")
     expect(values.get("parser", {}).get("port") == 8090, "parser 端口 8090")
@@ -339,7 +344,7 @@ def check_helm(values):
     ingress_path = templates_dir / "ingress.yaml"
     if deployment_path.is_file():
         deployment = deployment_path.read_text(encoding="utf-8")
-        for component in ("web", "server", "parser"):
+        for component in ("web", "server", "worker", "parser"):
             expect(
                 "app.kubernetes.io/component: {}".format(component) in deployment,
                 "deployment 覆盖 {} 组件".format(component),
@@ -372,7 +377,7 @@ def check_shell():
     expect("--keep" in backup, "backup-db.sh 支持保留份数")
 
     migrate = (scripts_dir / "db-migrate.sh").read_text(encoding="utf-8")
-    expect("migrate/migrate" in migrate, "db-migrate.sh 使用 golang-migrate")
+    expect("/usr/local/bin/migrate" in migrate, "db-migrate.sh 使用 server 镜像内置 migrate")
 
     dev_up = (scripts_dir / "dev-up.sh").read_text(encoding="utf-8")
     expect("docker info" in dev_up, "dev-up.sh 检查 Docker daemon")

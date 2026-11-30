@@ -24,6 +24,7 @@
 | --- | --- | --- | --- |
 | `web` | `80` | `GET /` | Vue 构建产物 + Nginx |
 | `server` | `8080` | `GET /health` | Go 后端；健康检查在根路径，`/api/v1` 分组内没有 health 路由 |
+| `worker` | — | 进程检查 `pgrep -f /usr/local/bin/worker` | 异步文档处理（`cmd/worker`），无 HTTP 端口 |
 | `parser` | `8090` | `GET /api/v1/health` | Python FastAPI（router 前缀 `/api/v1`），供 server 内网调用 |
 | `postgres` | `5432` | `pg_isready -U $POSTGRES_USER -d $POSTGRES_DB` | PostgreSQL 16 + pgvector |
 | `minio` | `9000`（API）/ `9001`（Console） | `GET /minio/health/live` | S3 兼容对象存储 |
@@ -46,6 +47,7 @@
 
 - parser 不通过网关暴露，也不应由浏览器直接访问。
 - server 探针使用 `/health`，parser 探针使用 `/api/v1/health`；两者路径不同，不可互换。
+- worker 与 server 共用同一镜像和环境变量（`DATABASE_URL`、`S3_*`、`PARSER_BASE_URL`、`EMBEDDING_*`），入口为 `/usr/local/bin/worker`；缺少 worker 时文档会停留在 `pending`。
 - parser 的 pydantic settings 使用 `env_prefix=PARSER_`，只识别 `PARSER_PORT`、`PARSER_MAX_FILE_SIZE_MB`、`PARSER_ENABLE_DOCLING`、`PARSER_TEMP_DIR`、`PARSER_LOG_LEVEL`，无前缀变量会被静默忽略。
 - `S3_ENDPOINT` 支持 `http://minio:9000` 与 `minio:9000` 两种写法（server 会从 scheme 推断是否使用 TLS）。
 - server 与 parser 的端口在 compose、Helm values、健康检查和本文档中必须同时修改，保持四处一致。

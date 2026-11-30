@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
 #
-# 对 server 的数据库执行迁移。
+# 执行 server 仓库提供的数据库迁移。
+#
+# 默认直接运行 server 镜像内的 /usr/local/bin/migrate（cmd/migrate），
+# 它读取 DATABASE_URL 并执行镜像内 /app/migrations 的 SQL；
+# 也支持用 golang-migrate 容器执行（--runner golang-migrate，需要能拉取镜像）。
 #
 # 用法:
-#   scripts/db-migrate.sh [--dir DIR] [--version N] [--runner migrate|server] [--dry-run]
+#   scripts/db-migrate.sh [--dir DIR] [--runner server|golang-migrate]
+#                         [--image IMAGE] [--network NAME] [--dry-run]
 #
 # 选项:
-#   --dir DIR             迁移文件目录（默认 ./migrations，相对于仓库根目录）
-#   --version N           仅迁移到指定版本（默认迁移到最新）
-#   --runner migrate      使用 golang-migrate 容器执行（默认）
-#   --runner server       调用 server 镜像内的迁移子命令（server migrate up）
-#   --dry-run             只打印将执行的命令
-#   -h, --help            显示帮助
+#   --dir DIR              迁移文件目录（server runner 会挂载到容器 /migrations；
+#                          不指定时使用镜像内置 /app/migrations）
+#   --runner NAME          server（默认）或 golang-migrate
+#   --image IMAGE          server 镜像（默认 ai-knowledge-server:${IMAGE_TAG:-latest}）
+#   --network NAME         容器网络（默认 ai-knowledge）
+#   --version N            仅 golang-migrate 支持：迁移到指定版本
+#   --dry-run              只打印命令
+#   -h, --help             显示帮助
 #
-# 说明:
-#   - 数据库迁移文件由 server 仓库维护，本脚本只负责执行。
-#   - 默认使用 migrate/migrate 镜像，并将迁移目录挂载到容器内 /migrations。
-#   - DATABASE_URL 中的主机名（默认 postgres）需在 compose 网络内可解析。
+# 环境变量:
+#   CONTAINER_RUNTIME=podman|docker  强制指定运行时（默认自动探测）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,25 +30,29 @@ cd "${REPO_ROOT}"
 
 usage() {
   cat <<'EOF'
-用法: scripts/db-migrate.sh [--dir DIR] [--version N] [--runner migrate|server] [--dry-run]
+用法: scripts/db-migrate.sh [--dir DIR] [--runner server|golang-migrate] [--image IMAGE] [--network NAME] [--dry-run]
 
 选项:
-  --dir DIR        迁移文件目录（默认 ./migrations）
-  --version N      仅迁移到指定版本
-  --runner NAME    migrate（默认，golang-migrate 容器）或 server（server 内置迁移命令）
-  --dry-run        只打印命令，不执行
+  --dir DIR        迁移文件目录（不指定则使用 server 镜像内置 /app/migrations）
+  --runner NAME    server（默认）或 golang-migrate
+  --image IMAGE    server 镜像（默认 ai-knowledge-server:<IMAGE_TAG>）
+  --network NAME   容器网络（默认 ai-knowledge）
+  --version N      golang-migrate 专用：迁移到指定版本
+  --dry-run        只打印命令
   -h, --help       显示帮助
 
 示例:
   scripts/db-migrate.sh
-  scripts/db-migrate.sh --dir ./migrations --version 20240101000000
-  scripts/db-migrate.sh --runner server
+  scripts/db-migrate.sh --dir ../ai-knowledge-server/migrations
+  CONTAINER_RUNTIME=podman scripts/db-migrate.sh --dry-run
 EOF
 }
 
-MIGRATIONS_DIR="./migrations"
+RUNNER="server"
+MIGRATIONS_DIR=""
 TARGET_VERSION=""
-RUNNER="migrate"
+SERVER_IMAGE=""
+NETWORK_NAME="${COMPOSE_NETWORK:-ai-knowledge}"
 DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do
@@ -56,20 +65,36 @@ while [[ $# -gt 0 ]]; do
       MIGRATIONS_DIR="$2"
       shift 2
       ;;
+    --runner)
+      if [[ $# -lt 2 ]]; then
+        echo "错误: --runner 需要 server 或 golang-migrate" >&2
+        exit 2
+      fi
+      RUNNER="$2"
+      shift 2
+      ;;
+    --image)
+      if [[ $# -lt 2 ]]; then
+        echo "错误: --image 需要一个镜像名" >&2
+        exit 2
+      fi
+      SERVER_IMAGE="$2"
+      shift 2
+      ;;
+    --network)
+      if [[ $# -lt 2 ]]; then
+        echo "错误: --network 需要一个网络名" >&2
+        exit 2
+      fi
+      NETWORK_NAME="$2"
+      shift 2
+      ;;
     --version)
       if [[ $# -lt 2 ]]; then
         echo "错误: --version 需要一个版本号" >&2
         exit 2
       fi
       TARGET_VERSION="$2"
-      shift 2
-      ;;
-    --runner)
-      if [[ $# -lt 2 ]]; then
-        echo "错误: --runner 需要 migrate 或 server" >&2
-        exit 2
-      fi
-      RUNNER="$2"
       shift 2
       ;;
     --dry-run)
@@ -88,14 +113,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "${RUNNER}" != "migrate" && "${RUNNER}" != "server" ]]; then
-  echo "错误: --runner 只支持 migrate 或 server，当前为 ${RUNNER}" >&2
+if [[ "${RUNNER}" != "server" && "${RUNNER}" != "golang-migrate" ]]; then
+  echo "错误: --runner 只支持 server 或 golang-migrate，当前为 ${RUNNER}" >&2
   exit 2
 fi
 
-if ! command -v docker >/dev/null 2>&1; then
-  echo "错误: 未找到 docker。" >&2
-  exit 1
+if [[ "${RUNNER}" == "server" && -n "${TARGET_VERSION}" ]]; then
+  echo "错误: server 内置 migrate 不支持 --version，请使用 --runner golang-migrate" >&2
+  exit 2
 fi
 
 "${SCRIPT_DIR}/check-env.sh"
@@ -115,44 +140,63 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
   exit 1
 fi
 
-postgres_id="$(docker compose --env-file .env -f docker-compose.yml ps -q postgres 2>/dev/null || true)"
-if [[ -z "${postgres_id}" ]]; then
-  echo "错误: postgres 容器未运行，请先执行 scripts/dev-up.sh。" >&2
+# 自动选择容器运行时（Podman 优先）
+RUNTIME="${CONTAINER_RUNTIME:-}"
+if [[ -z "${RUNTIME}" ]]; then
+  if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    RUNTIME="podman"
+  elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    RUNTIME="docker"
+  fi
+fi
+if [[ -z "${RUNTIME}" ]]; then
+  echo "错误: 未找到可用的 podman 或 docker。" >&2
   exit 1
 fi
 
-NETWORK_NAME="${COMPOSE_NETWORK:-ai-knowledge}"
+SERVER_IMAGE="${SERVER_IMAGE:-ai-knowledge-server:${IMAGE_TAG:-latest}}"
 MIGRATE_IMAGE="${MIGRATE_IMAGE:-migrate/migrate:v4.17.1}"
 
-if [[ "${RUNNER}" == "migrate" ]]; then
+if [[ "${RUNNER}" == "golang-migrate" ]]; then
+  if [[ -z "${MIGRATIONS_DIR}" ]]; then
+    MIGRATIONS_DIR="./migrations"
+  fi
   if [[ ! -d "${MIGRATIONS_DIR}" ]]; then
     echo "错误: 迁移目录不存在: ${MIGRATIONS_DIR}" >&2
-    echo "请从 server 仓库复制迁移文件，或用 --dir 指定实际路径。" >&2
     exit 1
   fi
   abs_migrations="$(cd "${MIGRATIONS_DIR}" && pwd)"
-  cmd=(docker run --rm
+  cmd=("${RUNTIME}" run --rm
     --network "${NETWORK_NAME}"
     -v "${abs_migrations}:/migrations:ro"
     "${MIGRATE_IMAGE}"
     -path=/migrations
     -database "${DATABASE_URL}")
+  if [[ -n "${TARGET_VERSION}" ]]; then
+    cmd+=(goto "${TARGET_VERSION}")
+  else
+    cmd+=(up)
+  fi
 else
-  cmd=(docker compose --env-file .env -f docker-compose.yml run --rm
-    --entrypoint /app/server
-    server migrate)
+  cmd=("${RUNTIME}" run --rm --pull=never
+    --network "${NETWORK_NAME}"
+    --env-file .env
+    --entrypoint /usr/local/bin/migrate
+    "${SERVER_IMAGE}")
+  if [[ -n "${MIGRATIONS_DIR}" ]]; then
+    if [[ ! -d "${MIGRATIONS_DIR}" ]]; then
+      echo "错误: 迁移目录不存在: ${MIGRATIONS_DIR}" >&2
+      exit 1
+    fi
+    abs_migrations="$(cd "${MIGRATIONS_DIR}" && pwd)"
+    cmd+=(-v "${abs_migrations}:/migrations:ro" -dir /migrations)
+  fi
 fi
 
-if [[ -n "${TARGET_VERSION}" ]]; then
-  cmd+=(goto "${TARGET_VERSION}")
-else
-  cmd+=(up)
-fi
-
-echo "迁移执行器: ${RUNNER}"
+echo "运行时: ${RUNTIME}"
+echo "执行器: ${RUNNER}"
 echo "数据库: ${DATABASE_URL%%\?*}"
-echo "迁移目录: ${MIGRATIONS_DIR}"
-echo "目标版本: ${TARGET_VERSION:-latest}"
+echo "网络: ${NETWORK_NAME}"
 
 if [[ ${DRY_RUN} -eq 1 ]]; then
   echo "将执行: ${cmd[*]}"
@@ -160,5 +204,4 @@ if [[ ${DRY_RUN} -eq 1 ]]; then
 fi
 
 "${cmd[@]}"
-
 echo "迁移完成。"

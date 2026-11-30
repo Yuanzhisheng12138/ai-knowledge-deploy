@@ -49,6 +49,16 @@ server:
   tolerations: []
   affinity: {}
 
+# 异步文档处理 worker（与 server 共用镜像，入口为 /usr/local/bin/worker）。
+# 没有 worker，上传的文档会一直停留在 pending。
+worker:
+  enabled: true
+  replicaCount: 1
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 parser:
   enabled: true
   image:
