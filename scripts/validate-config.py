@@ -51,7 +51,13 @@ SERVER_ENV = {
     "JWT_SECRET",
 }
 
-PARSER_ENV = {"PORT", "MAX_UPLOAD_MB", "ENABLE_DOCLING"}
+PARSER_ENV = {
+    "PARSER_PORT",
+    "PARSER_MAX_FILE_SIZE_MB",
+    "PARSER_ENABLE_DOCLING",
+    "PARSER_TEMP_DIR",
+    "PARSER_LOG_LEVEL",
+}
 
 HELM_TEMPLATES = {
     "deployment.yaml",
@@ -188,7 +194,14 @@ def check_compose(env):
 
     parser_env = services.get("parser", {}).get("environment", {})
     parser_keys = set(parser_env) if isinstance(parser_env, dict) else set()
-    expect(PARSER_ENV.issubset(parser_keys), "parser 声明了 PORT / MAX_UPLOAD_MB / ENABLE_DOCLING")
+    expect(
+        PARSER_ENV.issubset(parser_keys),
+        "parser 声明了 PARSER_ 前缀变量（PORT / MAX_FILE_SIZE_MB / ENABLE_DOCLING / TEMP_DIR / LOG_LEVEL）",
+    )
+    expect(
+        not ({"PORT", "MAX_UPLOAD_MB", "ENABLE_DOCLING"} & parser_keys),
+        "parser 不再使用无前缀变量（会被 parser 静默忽略）",
+    )
 
     expect(any("docdata" in str(m) for m in services.get("parser", {}).get("volumes", [])), "parser 挂载 docdata")
 
@@ -215,11 +228,11 @@ def check_compose(env):
     for target in ("web", "server"):
         expect(nginx_dep.get(target, {}).get("condition") == "service_healthy", "nginx 等待 {} 健康".format(target))
 
-    # 健康检查
+    # 健康检查：server 只有根路径 /health，parser 才是 /api/v1/health
     expected_probe = {
         "web": "http://127.0.0.1:80",
-        "server": "/api/v1/health",
-        "parser": "/health",
+        "server": "127.0.0.1:8080/health",
+        "parser": "127.0.0.1:${PARSER_PORT:-8090}/api/v1/health",
         "postgres": "pg_isready",
         "minio": "/minio/health/live",
         "nginx": "/healthz",
@@ -229,6 +242,11 @@ def check_compose(env):
         expect(isinstance(healthcheck, dict) and bool(healthcheck.get("test")), "{} 配置了健康检查".format(name))
         if isinstance(healthcheck, dict):
             expect(fragment in yaml.safe_dump(healthcheck), "{} 健康检查包含 {}".format(name, fragment))
+
+    server_probe = yaml.safe_dump(services.get("server", {}).get("healthcheck", {}))
+    expect("/api/v1/health" not in server_probe, "server 探针不请求 /api/v1/health（该路由不存在）")
+    parser_probe = yaml.safe_dump(services.get("parser", {}).get("healthcheck", {}))
+    expect("/api/v1/health" in parser_probe, "parser 探针使用 /api/v1/health")
 
     expect(services.get("server", {}).get("ports") is None, "server 端口不直接暴露到宿主机")
     expect(services.get("parser", {}).get("ports") is None, "parser 端口不直接暴露到宿主机")
@@ -308,8 +326,14 @@ def check_helm(values):
     expect(values.get("server", {}).get("port") == 8080, "server 端口 8080")
     expect(values.get("parser", {}).get("port") == 8090, "parser 端口 8090")
     expect(values.get("web", {}).get("port") == 80, "web 容器端口 80")
-    expect(values.get("server", {}).get("healthPath") == "/api/v1/health", "server 健康检查路径一致")
-    expect(values.get("parser", {}).get("healthPath") == "/health", "parser 健康检查路径一致")
+    expect(values.get("server", {}).get("healthPath") == "/health", "server 健康检查路径为 /health")
+    expect(values.get("parser", {}).get("healthPath") == "/api/v1/health", "parser 健康检查路径为 /api/v1/health")
+
+    parser_values = values.get("parser", {})
+    parser_env_values = parser_values.get("env", {})
+    for name in ("PARSER_MAX_FILE_SIZE_MB", "PARSER_ENABLE_DOCLING", "PARSER_LOG_LEVEL"):
+        expect(name in parser_env_values, "helm parser.env 使用 {}".format(name))
+    expect(parser_values.get("tempDir") == "/data/documents", "helm parser 临时目录为 /data/documents")
 
     deployment_path = templates_dir / "deployment.yaml"
     ingress_path = templates_dir / "ingress.yaml"
@@ -320,6 +344,8 @@ def check_helm(values):
                 "app.kubernetes.io/component: {}".format(component) in deployment,
                 "deployment 覆盖 {} 组件".format(component),
             )
+        expect("PARSER_TEMP_DIR" in deployment and "PARSER_LOG_LEVEL" in deployment, "deployment 注入 PARSER_ 前缀变量")
+        expect("MAX_UPLOAD_MB" not in deployment, "deployment 不使用无前缀 parser 变量")
     if ingress_path.is_file():
         ingress = ingress_path.read_text(encoding="utf-8")
         expect("-parser" not in ingress, "Ingress 不暴露 parser")

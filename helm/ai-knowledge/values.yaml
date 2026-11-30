@@ -42,8 +42,8 @@ server:
     tag: ""
   replicaCount: 2
   port: 8080
-  # 健康检查路径固定为 /api/v1/health（与 docker compose 保持一致）
-  healthPath: /api/v1/health
+  # server 只在根路径暴露 GET /health（/api/v1 分组内没有 health 路由）
+  healthPath: /health
   resources: {}
   nodeSelector: {}
   tolerations: []
@@ -56,11 +56,15 @@ parser:
     tag: ""
   replicaCount: 1
   port: 8090
-  healthPath: /health
+  # parser 的 router 前缀为 /api/v1
+  healthPath: /api/v1/health
+  # parser 的 pydantic settings 使用 env_prefix=PARSER_，变量名必须带前缀
   env:
-    MAX_UPLOAD_MB: "100"
-    ENABLE_DOCLING: "false"
-  # 解析临时目录（emptyDir），容器重启后清空
+    PARSER_MAX_FILE_SIZE_MB: "100"
+    PARSER_ENABLE_DOCLING: "false"
+    PARSER_LOG_LEVEL: info
+  # 解析临时目录（emptyDir 挂载点），容器重启后清空
+  tempDir: /data/documents
   tmpSizeLimit: 5Gi
   resources: {}
   nodeSelector: {}

@@ -144,15 +144,20 @@ spec:
               containerPort: {{ .Values.parser.port }}
               protocol: TCP
           env:
-            - name: PORT
+            # parser 使用 pydantic env_prefix=PARSER_，无前缀变量会被忽略
+            - name: PARSER_PORT
               value: {{ .Values.parser.port | quote }}
-            - name: MAX_UPLOAD_MB
-              value: {{ .Values.parser.env.MAX_UPLOAD_MB | quote }}
-            - name: ENABLE_DOCLING
-              value: {{ .Values.parser.env.ENABLE_DOCLING | quote }}
+            - name: PARSER_MAX_FILE_SIZE_MB
+              value: {{ .Values.parser.env.PARSER_MAX_FILE_SIZE_MB | quote }}
+            - name: PARSER_ENABLE_DOCLING
+              value: {{ .Values.parser.env.PARSER_ENABLE_DOCLING | quote }}
+            - name: PARSER_LOG_LEVEL
+              value: {{ .Values.parser.env.PARSER_LOG_LEVEL | quote }}
+            - name: PARSER_TEMP_DIR
+              value: {{ .Values.parser.tempDir | quote }}
           volumeMounts:
             - name: docdata
-              mountPath: /data/documents
+              mountPath: {{ .Values.parser.tempDir }}
           readinessProbe:
             httpGet:
               path: {{ .Values.parser.healthPath }}

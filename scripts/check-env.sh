@@ -111,7 +111,7 @@ required_vars=(
   JWT_SECRET
   PARSER_BASE_URL
   PARSER_PORT
-  MAX_UPLOAD_MB
+  PARSER_MAX_FILE_SIZE_MB
 )
 
 # 生产环境中绝对不能是占位符的变量

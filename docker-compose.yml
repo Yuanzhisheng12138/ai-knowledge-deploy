@@ -70,9 +70,10 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *healthcheck-defaults
+      # server 只在根路径暴露 GET /health（/api/v1 分组内没有 health 路由）。
       # 若 server 镜像为 distroless / scratch（无 shell、无 wget），
       # 请镜像内提供 /app/server healthcheck 子命令并改成本地可执行探针。
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
     logging: *default-logging
     networks:
       - ai-knowledge
@@ -84,18 +85,23 @@ services:
     image: ai-knowledge-parser:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
-      PORT: ${PARSER_PORT:-8090}
-      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
-      ENABLE_DOCLING: ${ENABLE_DOCLING:-false}
+      # parser 的 pydantic settings 使用 env_prefix=PARSER_，
+      # 无前缀的 PORT / MAX_UPLOAD_MB / ENABLE_DOCLING 会被静默忽略。
+      PARSER_PORT: ${PARSER_PORT:-8090}
+      PARSER_MAX_FILE_SIZE_MB: ${PARSER_MAX_FILE_SIZE_MB:-100}
+      PARSER_ENABLE_DOCLING: ${PARSER_ENABLE_DOCLING:-false}
+      PARSER_TEMP_DIR: ${PARSER_TEMP_DIR:-/data/documents}
+      PARSER_LOG_LEVEL: ${PARSER_LOG_LEVEL:-info}
     volumes:
       # 解析过程中的临时文件 / 中间产物，便于排障与清理
-      - docdata:/data/documents
+      - docdata:${PARSER_TEMP_DIR:-/data/documents}
     healthcheck:
       <<: *healthcheck-defaults
-      # parser 镜像自带 python，直接用标准库探活，避免依赖 curl
+      # parser 的健康检查在 /api/v1/health（router 前缀为 /api/v1），
+      # 镜像自带 python，直接用标准库探活，避免依赖 curl。
       test:
         - CMD-SHELL
-        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PARSER_PORT:-8090}/health', timeout=3)" || exit 1
+        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PARSER_PORT:-8090}/api/v1/health', timeout=3)" || exit 1
     logging: *default-logging
     networks:
       - ai-knowledge

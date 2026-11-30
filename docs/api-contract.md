@@ -15,7 +15,7 @@
 
 - 网关对外端口由 `GATEWAY_PORT` 控制（默认 `8080`），容器内固定监听 `80`。
 - 转发头：`Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`。
-- 上传体积上限：`client_max_body_size 100m`，与 parser 的 `MAX_UPLOAD_MB` 保持一致。
+- 上传体积上限：`client_max_body_size 100m`，与 parser 的 `PARSER_MAX_FILE_SIZE_MB` 保持一致。
 - Kubernetes 下由 Ingress Controller 实现相同路由：`/api` → `server` Service，`/` → `web` Service，parser 仅 ClusterIP。
 
 ## 2. 服务端口与健康检查
@@ -23,8 +23,8 @@
 | 服务 | 容器端口 | 健康检查 | 说明 |
 | --- | --- | --- | --- |
 | `web` | `80` | `GET /` | Vue 构建产物 + Nginx |
-| `server` | `8080` | `GET /api/v1/health` | Go 后端 |
-| `parser` | `8090` | `GET /health` | Python FastAPI，供 server 内网调用 |
+| `server` | `8080` | `GET /health` | Go 后端；健康检查在根路径，`/api/v1` 分组内没有 health 路由 |
+| `parser` | `8090` | `GET /api/v1/health` | Python FastAPI（router 前缀 `/api/v1`），供 server 内网调用 |
 | `postgres` | `5432` | `pg_isready -U $POSTGRES_USER -d $POSTGRES_DB` | PostgreSQL 16 + pgvector |
 | `minio` | `9000`（API）/ `9001`（Console） | `GET /minio/health/live` | S3 兼容对象存储 |
 | `nginx` | `80` | `GET /healthz` | 统一入口 |
@@ -45,6 +45,9 @@
 约定：
 
 - parser 不通过网关暴露，也不应由浏览器直接访问。
+- server 探针使用 `/health`，parser 探针使用 `/api/v1/health`；两者路径不同，不可互换。
+- parser 的 pydantic settings 使用 `env_prefix=PARSER_`，只识别 `PARSER_PORT`、`PARSER_MAX_FILE_SIZE_MB`、`PARSER_ENABLE_DOCLING`、`PARSER_TEMP_DIR`、`PARSER_LOG_LEVEL`，无前缀变量会被静默忽略。
+- `S3_ENDPOINT` 支持 `http://minio:9000` 与 `minio:9000` 两种写法（server 会从 scheme 推断是否使用 TLS）。
 - server 与 parser 的端口在 compose、Helm values、健康检查和本文档中必须同时修改，保持四处一致。
 - `EMBEDDING_DIM` 必须与 embedding 模型输出维度一致（默认 `1536`）。
 

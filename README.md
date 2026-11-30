@@ -24,6 +24,7 @@ flowchart LR
 - 浏览器只访问 Nginx（默认 `http://localhost:8080`）。
 - `/api/` 全部转发到 server；`/` 提供 web 静态资源并做 Vue Router history 回退。
 - parser 仅供 server 在内网通过 `PARSER_BASE_URL` 调用，**不通过网关暴露**。
+- 健康检查：server 为 `GET /health`（根路径，`/api/v1` 分组内没有 health），parser 为 `GET /api/v1/health`，web 为 `GET /`，nginx 为 `GET /healthz`。
 - PostgreSQL 与 MinIO 只绑定 `127.0.0.1`，方便本机调试，不暴露到公网。
 - 当前架构**未引入 Redis**，如后续需要缓存，可在 compose 中启用 `redis` profile（已注释示例）。
 
@@ -152,7 +153,7 @@ docker compose restart server
 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | 占位符 | MinIO 管理员账号 |
 | `MINIO_IMAGE_TAG` | `latest` | MinIO 镜像 tag，建议固定为 RELEASE.* |
 | `MINIO_API_PORT` / `MINIO_CONSOLE_PORT` | `9000` / `9001` | 宿主机调试端口（仅 127.0.0.1） |
-| `S3_ENDPOINT` | `http://minio:9000` | server 访问对象存储的地址 |
+| `S3_ENDPOINT` | `http://minio:9000` | server 访问对象存储的地址；支持 `http://minio:9000` 与 `minio:9000` 两种写法（无 scheme 时 server 自动推断为 TLS） |
 | `S3_BUCKET` | `ai-knowledge` | 桶名，需提前创建 |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | 占位符 | 应用访问密钥 |
 | `PARSER_BASE_URL` | `http://parser:8090` | server 调用 parser 的内网地址 |
@@ -161,9 +162,13 @@ docker compose restart server
 | `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` / `EMBEDDING_MODEL` | 空 | 向量化服务 |
 | `EMBEDDING_DIM` | `1536` | 向量维度 |
 | `RERANK_BASE_URL` / `RERANK_API_KEY` / `RERANK_MODEL` | 空 | 重排服务（可选） |
-| `PARSER_PORT` | `8090` | parser 容器端口，需与 `PARSER_BASE_URL` 一致 |
-| `MAX_UPLOAD_MB` | `100` | parser 上传上限，需与 Nginx 一致 |
-| `ENABLE_DOCLING` | `false` | 是否启用 Docling 高级解析 |
+| `PARSER_PORT` | `8090` | parser 容器端口，需与 `PARSER_BASE_URL`、健康检查一致 |
+| `PARSER_MAX_FILE_SIZE_MB` | `100` | parser 单文件上限，需与 Nginx 的 `client_max_body_size` 一致 |
+| `PARSER_ENABLE_DOCLING` | `false` | 是否启用 Docling 高级解析 |
+| `PARSER_TEMP_DIR` | `/data/documents` | parser 临时目录（compose/Helm 均挂载 docdata 到此路径） |
+| `PARSER_LOG_LEVEL` | `info` | parser 日志级别 |
+
+> parser 的 pydantic settings 使用 `env_prefix=PARSER_`，只识别上表中的 `PARSER_*` 变量；写成 `PORT` / `MAX_UPLOAD_MB` / `ENABLE_DOCLING` 会被静默忽略。
 | `BACKUP_DIR` / `BACKUP_KEEP` | `./data/backups` / `7` | 备份目录与保留份数 |
 
 ## 日常运维
@@ -212,7 +217,7 @@ CI 构建时把同一个 tag 推给三个镜像，部署侧只需改一行；`la
 ### 上传大文件报 413 Request Entity Too Large
 
 - Nginx：`nginx/nginx.conf` 的 `client_max_body_size 100m`。
-- parser：`.env` 的 `MAX_UPLOAD_MB`（默认 100）。
+- parser：`.env` 的 `PARSER_MAX_FILE_SIZE_MB`（默认 100）。
 - 若走云 LB / Ingress，还需同步其请求体上限；Helm 的 Ingress 注解已设置 `proxy-body-size: 100m`。
 - 修改后执行 `docker compose restart nginx parser`（Helm 环境重新 `helm upgrade`）。
 

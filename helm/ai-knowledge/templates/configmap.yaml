@@ -6,7 +6,8 @@ metadata:
     {{- include "ai-knowledge.labels" . | nindent 4 }}
 data:
   # 非敏感配置：仅 server 通过 envFrom 注入。
-  # parser 只读取 PORT / MAX_UPLOAD_MB / ENABLE_DOCLING，见 deployment.yaml。
+  # parser 只读取 PARSER_ 前缀变量（PARSER_PORT / PARSER_MAX_FILE_SIZE_MB 等），
+  # 见 deployment.yaml。
   PARSER_BASE_URL: {{ include "ai-knowledge.parserBaseUrl" . | quote }}
   S3_ENDPOINT: {{ include "ai-knowledge.s3Endpoint" . | quote }}
   S3_BUCKET: {{ .Values.config.s3.bucket | quote }}
