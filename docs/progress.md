@@ -105,3 +105,95 @@
 3. 建立 RAG 评测集，量化 rerank 与 chunk 策略收益。
 4. 补齐 RBAC 与审计，满足企业场景。
 5. 接入 Prometheus/Grafana 与告警，完善备份恢复演练。
+
+---
+
+## 6. 当前状态快照（接手用）
+
+> 快照时间：2026-12-01 00:05（UTC+8）。数值来自实机命令，不凭记忆。
+> 目的：清空上下文的会话或新同学只读本节即可接手。
+
+### 6.1 各仓库状态
+
+| 仓库 | 分支 | HEAD | 提交主题 | 工作区 | 领先 origin |
+| --- | --- | --- | --- | --- | --- |
+| ai-knowledge-server | master | `7acf8f9` | fix(rag): structural chunking keeps headings with their body | 干净 | 13 |
+| ai-knowledge-web | master | `b723429` | fix: treat citation and search page as nullable | 干净 | 3 |
+| ai-knowledge-parser | master | `990260f` | feat: scaffold document parsing service | 干净 | 1 |
+| ai-knowledge-deploy | master | `a3aaef6` +「当前状态快照」提交 | docs: correct how to run worker and migrate manually | 干净 | 18 + 本快照提交 |
+
+**所有提交都只在本地，未 push 到远端。**
+
+> deploy 仓库的 HEAD 会随本节快照提交前进一位，以 `git log -1` 为准；
+> 其余三个仓库的哈希是精确值。
+
+复现命令：
+
+```bash
+for r in ai-knowledge-server ai-knowledge-web ai-knowledge-parser ai-knowledge-deploy; do
+  cd "/Users/yuanzihang/Desktop/files/ai/$r"
+  printf '%s %s %s ahead=%s dirty=%s\n' "$r" "$(git branch --show-current)" \
+    "$(git rev-parse --short HEAD)" \
+    "$(git rev-list --count origin/$(git branch --show-current)..HEAD)" \
+    "$(git status --porcelain | wc -l | tr -d ' ')"
+done
+```
+
+### 6.2 运行环境
+
+- Podman 8 个容器全部 healthy：`web`、`parser`、`postgres`、`minio`、`server`、
+  `worker`、`nginx`、`xinference`；访问 <http://localhost:8080>。
+- Xinference 只加载了 `bge-m3`（1024 维，`/v1/models` 已确认）。
+  `bge-reranker-v2-m3` 在 qemu 下无法加载（`uv venv` SIGSEGV），
+  因此 `RERANK_REQUIRED=false`，链路为「RRF 融合但不重排」。
+- 本机 `.env`：`EMBEDDING_DIM=1024`、`EMBEDDING_TIMEOUT_SECONDS=300`
+  （qemu 下 30 秒不够）、`EMBEDDING_BATCH_SIZE=8`、`LLM_*` 指向真实 deepseek 网关。
+- 数据库有测试数据：`users=4`、`knowledge_bases=4`、`documents=4`、
+  `document_chunks=7`（迁移 `0001` + `0002` 已应用）。
+
+自查命令：
+
+```bash
+podman ps --format '{{.Names}}\t{{.Status}}'
+scripts/model-status.sh
+curl -s http://localhost:8080/healthz
+podman exec ai-knowledge_postgres_1 psql -U ai_knowledge -d ai_knowledge -c \
+  "SELECT (SELECT count(*) FROM users) users, (SELECT count(*) FROM knowledge_bases) kbs, (SELECT count(*) FROM documents) docs;"
+```
+
+### 6.3 已知缺口（按优先级）
+
+1. **rerank 不可用**（环境限制）：需 arm64 镜像、提高 VM 或宿主机原生运行；
+   当前已确认降级路径正常（`RERANK_REQUIRED=false`）。
+2. **中文分词仍是 `simple`**：中文召回依赖 ILIKE 兜底，未接 zhparser / pg_jieba。
+3. **RBAC / 数据隔离未实现**：`knowledge_base_members` 表已建，未做权限校验。
+4. **未在真实集群验证 Helm**：仅 lint/template/k8s 1.29 schema。
+5. **评估脚本只是骨架**：`internal/eval` 无测试集与基线，无法量化召回/回答质量。
+
+### 6.4 接手步骤（可复制）
+
+1. 按顺序读文档：`docs/README.md` → `docs/architecture.md` →
+   `docs/progress.md`（本节）→ 按需 `docs/models.md` / `docs/deployment.md`。
+2. 确认环境：
+
+   ```bash
+   cd /Users/yuanzihang/Desktop/files/ai/ai-knowledge-deploy
+   podman ps --format '{{.Names}}\t{{.Status}}'
+   scripts/model-status.sh
+   curl -s http://localhost:8080/healthz
+   ```
+
+3. 确认代码状态与分支（见 6.1 脚本），再开始改代码；
+   改动后用 `python3 scripts/validate-config.py` 自检。
+
+### 6.5 本机环境注意事项
+
+| 事项 | 说明 |
+| --- | --- |
+| GitHub 直连失败 | `github.com` DNS 解析失败，需走本机 Clash 代理；已配置 `git config --global http.https://github.com.proxy http://127.0.0.1:7897`，否则 `git fetch/push` 报 `Could not resolve host: github.com` |
+| 镜像站 | `docker.m.daocloud.io`，拉取后需打回 `docker.io/...` 原名 |
+| Go 模块 | 容器内 `proxy.golang.org` 不通，Dockerfile 默认 `GOPROXY=https://goproxy.cn,direct` |
+| HuggingFace | `huggingface.co` 不可达，使用 `HF_ENDPOINT=https://hf-mirror.com` |
+| 容器代理 | 容器继承宿主代理，内部服务名必须进 `NO_PROXY`（compose 已处理，勿声明空 `HTTP_PROXY`） |
+| Podman machine | 4C/6G；不要重复 `podman machine init`，不要 `down -v` 清卷 |
+| 本地规划原文 | `docs/ai-knowledge-base.md` 被 `.gitignore` 忽略，不修改、不提交 |
