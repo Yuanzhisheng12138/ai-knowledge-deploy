@@ -15,8 +15,10 @@ flowchart LR
     Server -->|"PARSER_BASE_URL"| Parser[parser :8090<br/>Python FastAPI]
     Server -->|"DATABASE_URL"| Postgres[(PostgreSQL 16<br/>+ pgvector)]
     Server -->|"S3_*"| MinIO[(MinIO<br/>S3 兼容)]
-    Server -->|"LLM / Embedding / Rerank"| Model[外部模型服务]
+    Server -->|"LLM_API_KEY（远程 deepseek-flash）"| LLM[远程 LLM]
+    Server -->|"EMBEDDING_* / RERANK_*"| Xinf[Xinference :9997<br/>BGE-M3 / BGE-Reranker]
     Worker[worker<br/>异步任务] -->|"领取 document_tasks"| Postgres
+    Worker -->|"embedding"| Xinf
     Worker -->|"PARSER_BASE_URL"| Parser
     Worker -->|"S3_*"| MinIO
     Parser -.->|"解析临时文件"| DocData[(docdata 卷)]
@@ -29,13 +31,15 @@ flowchart LR
 - parser 仅供 server 在内网通过 `PARSER_BASE_URL` 调用，**不通过网关暴露**。
 - 健康检查：server 为 `GET /health`（根路径，`/api/v1` 分组内没有 health），parser 为 `GET /api/v1/health`，web 为 `GET /`，nginx 为 `GET /healthz`。
 - PostgreSQL 与 MinIO 只绑定 `127.0.0.1`，方便本机调试，不暴露到公网。
+- 本地模型由 Xinference 提供（`profile: models`，默认不随 `up -d` 启动），
+  embedding 为 BGE-M3（1024 维）、rerank 为 BGE-Reranker-v2-M3；LLM 仍走远程 deepseek-flash。
 - 当前架构**未引入 Redis**，如后续需要缓存，可在 compose 中启用 `redis` profile（已注释示例）。
 
 ## 目录结构
 
 ```text
 ai-knowledge-deploy/
-├── docker-compose.yml          # 单机编排：web/server/worker/parser/postgres/minio/nginx
+├── docker-compose.yml          # 单机编排：web/server/worker/parser/postgres/minio/nginx/xinference
 ├── .env.example                # 环境变量模板（复制为 .env 后修改）
 ├── nginx/
 │   ├── nginx.conf              # 全局配置：gzip、上传上限、日志
@@ -53,6 +57,9 @@ ai-knowledge-deploy/
 │   ├── db-migrate.sh           # 执行 server 的数据库迁移
 │   ├── backup-db.sh            # pg_dump 备份并按份数保留
 │   ├── check-env.sh            # 校验 .env 是否齐全、是否仍为占位符
+│   ├── model-up.sh             # 启动 Xinference 并加载 BGE-M3 / Reranker
+│   ├── model-status.sh         # 查看已加载模型与实测向量维度
+│   ├── sql/embedding-dim.sql   # 调整 vector 列维度（空表安全）
 │   └── validate-config.py      # 无 Docker 环境下的配置自检
 ├── docs/api-contract.md        # 网关路由与端口/健康检查约定
 ├── .github/workflows/ci.yml    # YAML 校验 + shellcheck + helm lint/template
@@ -195,10 +202,21 @@ scripts/db-migrate.sh --runner golang-migrate --dir ../ai-knowledge-server/migra
 
 ### 5. 配置模型服务
 
-`LLM_*`、`EMBEDDING_*`、`RERANK_*` 在 `.env` 中配置后重启 server：
+第一版默认组合：
+
+| 用途 | 服务 | 默认值 |
+| --- | --- | --- |
+| 对话 LLM | 远程 deepseek-flash（OpenAI 兼容） | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` |
+| Embedding | 本地 Xinference + BGE-M3 | `http://xinference:9997/v1`，`bge-m3`，**1024 维** |
+| Rerank | 本地 Xinference + BGE-Reranker-v2-M3 | `http://xinference:9997/v1`，`bge-reranker-v2-m3` |
 
 ```bash
-docker compose restart server
+# 1) 配置远程 LLM（密钥建议用 shell export，见「密钥放在仓库外」）
+export LLM_API_KEY='sk-...'
+# 2) 启动本地模型服务并加载两个模型（首次下载约 4.5GB）
+scripts/model-up.sh
+# 3) 校验维度与配置
+scripts/model-status.sh
 ```
 
 `LLM_API_STYLE` 选择对话协议：
@@ -209,7 +227,97 @@ docker compose restart server
 两种协议只影响 LLM 调用层，检索/入库逻辑不变。**Responses API 不提供 embedding**，
 向量化仍需单独配置 `EMBEDDING_*`（否则文档会明确 failed）。
 
-> `EMBEDDING_DIM` 必须与 embedding 模型输出维度、数据库向量列/索引一致，默认 1536。
+> `EMBEDDING_DIM` 必须与 embedding 模型输出维度、数据库向量列/索引一致。
+> bge-m3 为 1024 维；server 初始迁移按 1536 建表，`scripts/db-migrate.sh` 会自检，
+> 详见「本地模型服务（Xinference）」。
+
+### 本地模型服务（Xinference）
+
+compose 中的 `xinference` 服务使用 profile `models`，默认 `podman-compose up -d` 不会启动，
+避免首次拉起就下载数 GB 权重：
+
+```bash
+scripts/model-up.sh                        # 启动 + 等待健康 + 加载两个模型
+scripts/model-up.sh --no-launch            # 只启动容器
+podman-compose --profile models up -d xinference   # 等价的手动启动
+```
+
+- 镜像：`XINFERENCE_IMAGE`，默认 `docker.m.daocloud.io/xprobe/xinference:latest`
+  （镜像站加速）；生产可换成官方固定版本，如 `xprobe/xinference:v1.7.0`。
+- 权重下载：容器设置 `HF_ENDPOINT=https://hf-mirror.com`（huggingface.co 在部分网络不可达）。
+  bge-m3 约 2.2GB、bge-reranker-v2-m3 约 2.2GB，合计约 4.5GB。
+- 缓存：命名卷 `xinference-cache` 挂到容器内 `/root/.xinference`（`XINFERENCE_HOME`），
+  重启/重建容器不会重复下载；删除卷（`podman-compose down -v`）才会重新下载。
+  Xinference 默认使用 `~/.xinference`，官方镜像以 root 运行时即 `/root/.xinference`；
+  若你换用的镜像以非 root 用户运行，请把 `XINFERENCE_HOME` 与卷挂载改成该用户家目录
+  （例如 `/home/xinference/.xinference`）。
+- 网络：容器内监听 9997，仅 compose 内网可达，**不映射宿主机**。需要本机直连时把
+  `docker-compose.yml` 中被注释的 `ports` 打开（仅绑定 `127.0.0.1`）。
+- 依赖关系：`xinference` **不在** server/worker 的 `depends_on` 中。模型服务可能尚未加载，
+  server 仍应能启动；embedding/rerank 调用失败会返回明确错误（文档入库为 failed）。
+
+加载模型（`scripts/model-up.sh` 已自动执行，也可手动）：
+
+```bash
+cid=$(podman ps --filter name=xinference --format '{{.ID}}' | head -1)
+podman exec "$cid" xinference launch --model-name bge-m3 --model-type embedding --model-uid bge-m3
+podman exec "$cid" xinference launch --model-name bge-reranker-v2-m3 --model-type rerank --model-uid bge-reranker-v2-m3
+podman exec "$cid" xinference list        # 确认 UID 与状态
+```
+
+> `--model-uid` 必须与 `.env` 的 `EMBEDDING_MODEL` / `RERANK_MODEL` 一致（默认 `bge-m3` /
+> `bge-reranker-v2-m3`）。不同 Xinference 版本参数可能略有差异，以镜像文档为准。
+
+验证接口（从 server 容器内访问，避免依赖宿主机端口）：
+
+```bash
+# Embedding：应返回 1024 个浮点数
+podman exec ai-knowledge_server_1 wget -qO- --header='Content-Type: application/json' \
+  --post-data='{"model":"bge-m3","input":["你好"]}' http://xinference:9997/v1/embeddings | head -c 160
+
+# Rerank：应返回 results[].relevance_score
+podman exec ai-knowledge_server_1 wget -qO- --header='Content-Type: application/json' \
+  --post-data='{"model":"bge-reranker-v2-m3","query":"部署","documents":["Podman 部署","天气"]}' \
+  http://xinference:9997/v1/rerank | head -c 240
+```
+
+也可以直接运行 `scripts/model-status.sh`（列出模型、实测维度、对比库中列类型）。
+
+#### 维度与数据库迁移
+
+server 的初始迁移把 `document_chunks.embedding` 建成 `vector(1536)`，切换到 bge-m3（1024）
+时必须同步调整列与 HNSW 索引：
+
+- `scripts/db-migrate.sh` 迁移后会自检：
+  - 维度一致：跳过；
+  - 不一致且表为空：自动执行 `scripts/sql/embedding-dim.sql`（安全）；
+  - 不一致且表非空：输出警告，需要重新向量化历史文档。
+- Helm：`config.embedding.dim != 1536` 时会额外渲染 `embedding-dim` Job（hook weight -4，
+  在 migrate 之后），逻辑同上；表非空时 Job 失败并提示，避免静默丢向量。
+- 手动执行：
+
+```bash
+podman exec ai-knowledge_postgres_1 psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -v ON_ERROR_STOP=1 -v dim=1024 -f /dev/stdin < scripts/sql/embedding-dim.sql
+```
+
+#### 资源与延迟预期
+
+- `XINFERENCE_MEMORY_LIMIT` 默认 `12g`。16GB Mac 适合低并发；24GB 更宽裕；
+  容器 VM 内存不足时模型加载会 OOM，先调大 Podman machine 内存。
+- CPU 推理的现实预期：短文本 embedding 单条约 50–300ms，rerank 10 条文档约 0.3–1s；
+  并发能力有限，文档批量入库时 worker 会较慢，但不会失败。
+- 有 GPU 时建议按 Helm 的 `xinference` 配置独立部署，或改用托管 embedding 服务。
+
+#### 常见问题（Xinference）
+
+| 现象 | 处理 |
+| --- | --- |
+| `expected 1536 dimensions, not 1024` | 数据库列与 `EMBEDDING_DIM` 不一致；执行 `scripts/db-migrate.sh` 查提示 |
+| 权重下载失败 / 超时 | 确认 `HF_ENDPOINT=https://hf-mirror.com`；必要时用 `XINFERENCE_MODEL_SRC=modelscope` |
+| `model not found` / UID 不存在 | `xinference list` 确认 UID；用 `--model-uid` 与 `.env` 对齐 |
+| 加载时容器 OOM / 被杀 | 调大 Podman machine 内存与 `XINFERENCE_MEMORY_LIMIT` |
+| 宿主机 curl 9997 无响应 | 默认不映射端口，属预期；用 `podman exec` 或临时打开 loopback 映射 |
 
 ## 环境变量
 
@@ -234,9 +342,15 @@ docker compose restart server
 | `JWT_SECRET` | 占位符 | 登录令牌签名密钥，**必须替换** |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | 空 | OpenAI 兼容的大模型接口 |
 | `LLM_API_STYLE` | `chat` | 对话协议：`chat`（/chat/completions）或 `responses`（/responses） |
-| `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` / `EMBEDDING_MODEL` | 空 | 向量化服务 |
-| `EMBEDDING_DIM` | `1536` | 向量维度 |
-| `RERANK_BASE_URL` / `RERANK_API_KEY` / `RERANK_MODEL` | 空 | 重排服务（可选） |
+| `EMBEDDING_BASE_URL` | `http://xinference:9997/v1` | 向量化服务（Xinference 的 OpenAI 兼容端点） |
+| `EMBEDDING_MODEL` | `bge-m3` | 模型 UID，需与 `xinference launch --model-uid` 一致 |
+| `EMBEDDING_DIM` | `1024` | bge-m3 维度，必须与数据库 vector 列一致 |
+| `RERANK_BASE_URL` | `http://xinference:9997/v1` | 重排服务 |
+| `RERANK_MODEL` | `bge-reranker-v2-m3` | 重排模型 UID |
+| `XINFERENCE_IMAGE` | `docker.m.daocloud.io/xprobe/xinference:latest` | 本地模型服务镜像 |
+| `XINFERENCE_PORT` | `9997` | 容器内端口（仅内网） |
+| `XINFERENCE_MEMORY_LIMIT` | `12g` | 容器内存上限 |
+| `HF_ENDPOINT` | `https://hf-mirror.com` | 权重下载源 |
 | `PARSER_PORT` | `8090` | parser 容器端口，需与 `PARSER_BASE_URL`、健康检查一致 |
 | `PARSER_MAX_FILE_SIZE_MB` | `100` | parser 单文件上限，需与 Nginx 的 `client_max_body_size` 一致 |
 | `PARSER_ENABLE_DOCLING` | `false` | 是否启用 Docling 高级解析 |

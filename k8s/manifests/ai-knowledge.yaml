@@ -9,7 +9,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-default-deny
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -30,7 +30,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-ingress-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -60,7 +60,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-ingress-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -90,7 +90,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-server-to-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -124,7 +124,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-server-to-data
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -163,7 +163,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-server-egress
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -233,7 +233,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-migrate-egress
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -273,7 +273,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -294,7 +294,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -315,7 +315,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-worker
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -336,7 +336,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -357,7 +357,7 @@ kind: ServiceAccount
 metadata:
   name: ai-knowledge
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -372,7 +372,7 @@ kind: ConfigMap
 metadata:
   name: ai-knowledge-config
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -396,13 +396,13 @@ data:
   LLM_MODEL: "example-chat-model"
   LLM_API_STYLE: "chat"
   LLM_TIMEOUT_SECONDS: "120"
-  EMBEDDING_BASE_URL: "https://embedding.example.internal/v1"
-  EMBEDDING_MODEL: "example-embedding"
-  EMBEDDING_DIM: "1536"
-  EMBEDDING_TIMEOUT_SECONDS: "30"
-  RERANK_BASE_URL: ""
-  RERANK_MODEL: ""
-  RERANK_TIMEOUT_SECONDS: "30"
+  EMBEDDING_BASE_URL: "http://xinference.example.internal:9997/v1"
+  EMBEDDING_MODEL: "bge-m3"
+  EMBEDDING_DIM: "1024"
+  EMBEDDING_TIMEOUT_SECONDS: "60"
+  RERANK_BASE_URL: "http://xinference.example.internal:9997/v1"
+  RERANK_MODEL: "bge-reranker-v2-m3"
+  RERANK_TIMEOUT_SECONDS: "60"
   JWT_TTL_HOURS: "72"
   TASK_POLL_INTERVAL_SECONDS: "2"
 
@@ -413,7 +413,7 @@ kind: Service
 metadata:
   name: ai-knowledge-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -438,7 +438,7 @@ kind: Service
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -463,7 +463,7 @@ kind: Service
 metadata:
   name: ai-knowledge-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -489,7 +489,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -511,7 +511,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: b561981ad81da2dbb8eb9c664c36b98c9d4bfb86eb1621e89c5fcc598001d1c1
+        checksum/config: 9da83e9806b0fadd2e0a65277e9096e97903785c54fb84f4418e68306d6eca52
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -614,7 +614,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -635,7 +635,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: b561981ad81da2dbb8eb9c664c36b98c9d4bfb86eb1621e89c5fcc598001d1c1
+        checksum/config: 9da83e9806b0fadd2e0a65277e9096e97903785c54fb84f4418e68306d6eca52
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -728,7 +728,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-worker
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -749,7 +749,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: b561981ad81da2dbb8eb9c664c36b98c9d4bfb86eb1621e89c5fcc598001d1c1
+        checksum/config: 9da83e9806b0fadd2e0a65277e9096e97903785c54fb84f4418e68306d6eca52
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -829,7 +829,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -851,7 +851,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: b561981ad81da2dbb8eb9c664c36b98c9d4bfb86eb1621e89c5fcc598001d1c1
+        checksum/config: 9da83e9806b0fadd2e0a65277e9096e97903785c54fb84f4418e68306d6eca52
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -955,7 +955,7 @@ kind: HorizontalPodAutoscaler
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -983,7 +983,7 @@ kind: HorizontalPodAutoscaler
 metadata:
   name: ai-knowledge-worker
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -1011,7 +1011,7 @@ kind: Ingress
 metadata:
   name: ai-knowledge
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -1048,13 +1048,100 @@ spec:
                 port:
                   number: 80
 ---
+# Source: ai-knowledge/templates/dimension-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ai-knowledge-embedding-dim
+  labels:
+    helm.sh/chart: ai-knowledge-0.3.0
+    app.kubernetes.io/name: ai-knowledge
+    app.kubernetes.io/instance: ai-knowledge
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: embedding-dim
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-4"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ai-knowledge
+        app.kubernetes.io/instance: ai-knowledge
+        app.kubernetes.io/component: embedding-dim
+    spec:
+      restartPolicy: Never
+      serviceAccountName: ai-knowledge
+      automountServiceAccountToken: false
+
+      imagePullSecrets:
+        - name: registry-credentials
+      containers:
+        - name: adjust
+          image: pgvector/pgvector:pg16
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop:
+                - ALL
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              current="$(psql "$DATABASE_URL" -tAc "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid='document_chunks'::regclass AND attname='embedding'")"
+              current="$(printf '%s' "$current" | tr -d '[:space:]')"
+              echo "current embedding type: ${current:-<missing>}"
+              if [ "$current" = "vector(1024)" ]; then
+                echo "embedding dimension already matches vector(1024)"
+                exit 0
+              fi
+              rows="$(psql "$DATABASE_URL" -tAc 'SELECT count(*) FROM document_chunks')"
+              if [ "$rows" != "0" ]; then
+                echo "ERROR: document_chunks 已有 ${rows} 行向量，无法自动从 ${current} 调整为 vector(1024)。" >&2
+                echo "请先重新向量化历史文档（或清空 document_chunks），再执行 helm upgrade。" >&2
+                exit 1
+              fi
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+                -c "DROP INDEX IF EXISTS idx_chunks_embedding_hnsw" \
+                -c "ALTER TABLE document_chunks ALTER COLUMN embedding TYPE vector(1024)" \
+                -c "CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw ON document_chunks USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
+              echo "embedding column adjusted to vector(1024)"
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ai-knowledge-secret
+                  key: DATABASE_URL
+          resources:
+            limits:
+              cpu: 200m
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+
+---
 # Source: ai-knowledge/templates/migrate-job.yaml
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: ai-knowledge-migrate
   labels:
-    helm.sh/chart: ai-knowledge-0.2.2
+    helm.sh/chart: ai-knowledge-0.3.0
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"

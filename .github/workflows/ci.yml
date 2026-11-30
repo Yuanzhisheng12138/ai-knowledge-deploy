@@ -116,6 +116,12 @@ jobs:
             --set parser.pdb.enabled=true \
             --set networkPolicy.enabled=true \
             > /tmp/render-full.yaml
+          helm template ai-knowledge helm/ai-knowledge \
+            --set secret.create=true \
+            --set secret.data.jwtSecret=test-jwt \
+            --set secret.data.databaseUrl='postgres://u:p@db:5432/db' \
+            --set xinference.enabled=true \
+            > /tmp/render-xinference.yaml
 
       - name: Verify rendered manifests are valid YAML
         run: |
@@ -127,6 +133,7 @@ jobs:
               "/tmp/render-deps.yaml",
               "/tmp/render-ingress.yaml",
               "/tmp/render-full.yaml",
+              "/tmp/render-xinference.yaml",
           ):
               with open(path, encoding="utf-8") as handle:
                   documents = [item for item in yaml.safe_load_all(handle) if item]

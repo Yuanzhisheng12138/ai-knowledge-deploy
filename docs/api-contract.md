@@ -42,6 +42,7 @@
 | `parser` | `8090` | `GET /api/v1/health` | Python FastAPI（router 前缀 `/api/v1`），供 server 内网调用 |
 | `postgres` | `5432` | `pg_isready -U $POSTGRES_USER -d $POSTGRES_DB` | PostgreSQL 16 + pgvector |
 | `minio` | `9000`（API）/ `9001`（Console） | `GET /minio/health/live` | S3 兼容对象存储 |
+| `xinference` | `9997` | `GET /v1/models`（回退 `/status`） | 可选本地模型服务（profile `models`），仅内网 |
 | `nginx` | `80` | `GET /healthz` | 统一入口 |
 
 `postgres` 与 `minio` 在 compose 中只绑定 `127.0.0.1`，仅用于本机调试，不作为对外服务。
@@ -54,7 +55,8 @@
 | `S3_ENDPOINT` | `http://minio:9000` | server | MinIO API |
 | `PARSER_BASE_URL` | `http://parser:8090` | server | 仅 server → parser |
 | `LLM_BASE_URL` | 空 | server | OpenAI 兼容接口 |
-| `EMBEDDING_BASE_URL` | 空 | server | 向量化接口 |
+| `EMBEDDING_BASE_URL` | `http://xinference:9997/v1` | server/worker | Xinference OpenAI 兼容端点 |
+| `RERANK_BASE_URL` | `http://xinference:9997/v1` | server | Xinference rerank 端点 |
 | `RERANK_BASE_URL` | 空 | server | 重排接口（可选） |
 
 约定：

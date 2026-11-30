@@ -1,0 +1,81 @@
+{{- $dim := .Values.config.embedding.dim | toString }}
+{{- if and .Values.migrations.enabled .Values.migrations.dimensionAdjust.enabled (ne $dim "1536") }}
+{{- /*
+server 仓库的初始迁移按 vector(1536) 建表；使用 bge-m3（1024 维）时必须
+把 document_chunks.embedding 与 HNSW 索引一起调整。
+只在表为空时执行；表内已有向量时失败并提示重新向量化，避免静默丢数据。
+hook-weight -4 晚于 migrate（-5），早于应用启动。
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-embedding-dim
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embedding-dim
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-4"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.migrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: embedding-dim
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: adjust
+          image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.migrations.dimensionAdjust.image.repository "tag" .Values.migrations.dimensionAdjust.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop:
+                - ALL
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              current="$(psql "$DATABASE_URL" -tAc "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid='document_chunks'::regclass AND attname='embedding'")"
+              current="$(printf '%s' "$current" | tr -d '[:space:]')"
+              echo "current embedding type: ${current:-<missing>}"
+              if [ "$current" = "vector({{ $dim }})" ]; then
+                echo "embedding dimension already matches vector({{ $dim }})"
+                exit 0
+              fi
+              rows="$(psql "$DATABASE_URL" -tAc 'SELECT count(*) FROM document_chunks')"
+              if [ "$rows" != "0" ]; then
+                echo "ERROR: document_chunks 已有 ${rows} 行向量，无法自动从 ${current} 调整为 vector({{ $dim }})。" >&2
+                echo "请先重新向量化历史文档（或清空 document_chunks），再执行 helm upgrade。" >&2
+                exit 1
+              fi
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+                -c "DROP INDEX IF EXISTS idx_chunks_embedding_hnsw" \
+                -c "ALTER TABLE document_chunks ALTER COLUMN embedding TYPE vector({{ $dim }})" \
+                -c "CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw ON document_chunks USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
+              echo "embedding column adjusted to vector({{ $dim }})"
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ai-knowledge.secretName" . }}
+                  key: DATABASE_URL
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

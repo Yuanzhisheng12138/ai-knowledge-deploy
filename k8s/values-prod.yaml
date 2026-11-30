@@ -28,12 +28,13 @@ config:
     baseUrl: "https://llm.example.internal/v1"
     model: "example-chat-model"
   embedding:
-    baseUrl: "https://embedding.example.internal/v1"
-    model: "example-embedding"
-    dim: "1536"
+    # 生产建议使用托管/独立的 Xinference 或云 embedding，不开启内置 xinference
+    baseUrl: "http://xinference.example.internal:9997/v1"
+    model: "bge-m3"
+    dim: "1024"
   rerank:
-    baseUrl: ""
-    model: ""
+    baseUrl: "http://xinference.example.internal:9997/v1"
+    model: "bge-reranker-v2-m3"
   s3:
     bucket: ai-knowledge
 
@@ -41,6 +42,12 @@ minio:
   enabled: false
   external:
     endpoint: "https://s3.example.internal"
+
+xinference:
+  # 生产默认不内置模型服务；如需要，改为 true 并配置 resources/nodeSelector
+  enabled: false
+  external:
+    baseUrl: "http://xinference.example.internal:9997/v1"
 
 ingress:
   enabled: true

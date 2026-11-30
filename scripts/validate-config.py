@@ -31,7 +31,7 @@ except ImportError:  # pragma: no cover - 环境问题
 
 ROOT = Path(__file__).resolve().parent.parent
 
-EXPECTED_SERVICES = {"web", "server", "worker", "parser", "postgres", "minio", "nginx"}
+EXPECTED_SERVICES = {"web", "server", "worker", "parser", "postgres", "minio", "nginx", "xinference"}
 
 # server 仓库 internal/config applyEnv 中所有可转发变量（SERVER_PORT 因部署固定 8080 不转发）
 SERVER_ENV = {
@@ -96,6 +96,8 @@ HELM_TEMPLATES = {
     "secret.example.yaml",
     "migrate-job.yaml",
     "bucket-init-job.yaml",
+    "dimension-job.yaml",
+    "xinference.yaml",
     "serviceaccount.yaml",
     "pdb.yaml",
     "hpa.yaml",
@@ -296,7 +298,33 @@ def check_compose(env):
     expect(any("${GATEWAY_PORT:-8080}:80" == item for item in nginx_ports), "nginx 映射 GATEWAY_PORT -> 80")
 
     volumes = compose.get("volumes") or {}
-    expect({"pgdata", "miniodata", "docdata"}.issubset(set(volumes)), "命名卷 pgdata / miniodata / docdata 齐全")
+    expect(
+        {"pgdata", "miniodata", "docdata", "xinference-cache"}.issubset(set(volumes)),
+        "命名卷 pgdata / miniodata / docdata / xinference-cache 齐全",
+    )
+
+    xinf = services.get("xinference", {})
+    expect(xinf.get("image") == "${XINFERENCE_IMAGE:-docker.m.daocloud.io/xprobe/xinference:latest}", "xinference 镜像变量化")
+    expect(xinf.get("profiles") == ["models"], "xinference 默认通过 models profile 启用")
+    xinf_env = xinf.get("environment") or {}
+    expect(xinf_env.get("HF_ENDPOINT") == "${HF_ENDPOINT:-https://hf-mirror.com}", "xinference 设置 HF_ENDPOINT 镜像站")
+    expect(any("xinference-cache" in str(v) for v in xinf.get("volumes", [])), "xinference 挂载模型缓存卷")
+    expect("${XINFERENCE_HOME:-/root/.xinference}" in yaml.safe_dump(xinf.get("volumes", [])), "缓存卷挂到 XINFERENCE_HOME")
+    expect(isinstance(xinf.get("healthcheck"), dict) and bool(xinf["healthcheck"].get("test")), "xinference 配置健康检查")
+    expect(xinf["healthcheck"].get("start_period") == "600s", "xinference start_period 给足模型加载时间")
+    expect(xinf.get("mem_limit") == "${XINFERENCE_MEMORY_LIMIT:-12g}", "xinference 内存可配")
+    expect(xinf.get("ports") is None, "xinference 默认不映射宿主机端口")
+    server_dep_targets = (services.get("server", {}).get("depends_on") or {})
+    expect("xinference" not in server_dep_targets, "server 不硬依赖 xinference")
+
+    # EMBEDDING_DIM / 模型默认值
+    expect(server_env.get("EMBEDDING_DIM") == "${EMBEDDING_DIM:-1024}", "compose EMBEDDING_DIM 默认 1024")
+    expect(server_env.get("EMBEDDING_MODEL") == "${EMBEDDING_MODEL:-bge-m3}", "compose EMBEDDING_MODEL 默认 bge-m3")
+    expect(
+        server_env.get("EMBEDDING_BASE_URL") == "${EMBEDDING_BASE_URL:-http://xinference:9997/v1}",
+        "compose EMBEDDING_BASE_URL 默认指向 Xinference",
+    )
+    expect(server_env.get("RERANK_MODEL") == "${RERANK_MODEL:-bge-reranker-v2-m3}", "compose RERANK_MODEL 默认 bge-reranker-v2-m3")
 
     networks = compose.get("networks") or {}
     network = networks.get("ai-knowledge") or next(iter(networks.values()), {})
@@ -398,21 +426,28 @@ def check_rendered_chart(default_docs, full_docs):
     if configmaps:
         data = configmaps[0].get("data", {})
         expect(data.get("LLM_API_STYLE") == "chat", "渲染出的 ConfigMap 包含 LLM_API_STYLE=chat")
+        expect(data.get("EMBEDDING_DIM") == "1024", "渲染出的 ConfigMap EMBEDDING_DIM=1024")
+        expect(data.get("EMBEDDING_MODEL") == "bge-m3", "渲染出的 ConfigMap EMBEDDING_MODEL=bge-m3")
+        expect(
+            data.get("EMBEDDING_BASE_URL", "").endswith("/v1"),
+            "渲染出的 EMBEDDING_BASE_URL 以 /v1 结尾",
+        )
         missing_config_env = sorted(SERVER_CONFIG_ENV - set(data))
         expect(not missing_config_env, "ConfigMap 覆盖全部非敏感 server 变量")
         if missing_config_env:
             fail("ConfigMap 缺少: {}".format(", ".join(missing_config_env)))
     jobs = by_kind(default_docs, "Job")
-    expect(len(jobs) == 1, "默认渲染包含 1 个迁移 Job")
-    if jobs:
-        annotations = jobs[0]["metadata"].get("annotations", {})
+    migrate_jobs = [doc for doc in jobs if doc["metadata"]["name"].endswith("-migrate")]
+    expect(len(migrate_jobs) == 1, "默认渲染包含 1 个迁移 Job")
+    if migrate_jobs:
+        annotations = migrate_jobs[0]["metadata"].get("annotations", {})
         expect(annotations.get("helm.sh/hook") == "pre-install,pre-upgrade", "迁移 Job hook = pre-install,pre-upgrade")
         expect(annotations.get("helm.sh/hook-weight") == "-5", "迁移 Job hook-weight = -5")
         expect(
             annotations.get("helm.sh/hook-delete-policy") == "before-hook-creation,hook-succeeded",
             "迁移 Job hook-delete-policy 正确",
         )
-        container = jobs[0]["spec"]["template"]["spec"]["containers"][0]
+        container = migrate_jobs[0]["spec"]["template"]["spec"]["containers"][0]
         expect(container.get("command") == ["/usr/local/bin/migrate"], "迁移 Job 使用 server 镜像 migrate 入口")
 
     expect(
@@ -420,9 +455,23 @@ def check_rendered_chart(default_docs, full_docs):
         "minio 默认关闭时不渲染桶初始化 Job",
     )
 
+    dim_jobs = [doc for doc in jobs if doc["metadata"]["name"].endswith("-embedding-dim")]
+    expect(len(dim_jobs) == 1, "EMBEDDING_DIM != 1536 时渲染维度调整 Job")
+    if dim_jobs:
+        annotations = dim_jobs[0]["metadata"].get("annotations", {})
+        expect(annotations.get("helm.sh/hook-weight") == "-4", "维度 Job hook-weight = -4（晚于 migrate）")
+        script = dim_jobs[0]["spec"]["template"]["spec"]["containers"][0]["args"][0]
+        expect("vector(1024)" in script, "维度 Job 使用 vector(1024)")
+        expect("count(*) FROM document_chunks" in script, "维度 Job 在表非空时拒绝调整")
+
+    expect(
+        not any(doc["kind"] == "StatefulSet" and doc["metadata"]["name"].endswith("-xinference") for doc in default_docs),
+        "xinference 默认关闭时不渲染 StatefulSet",
+    )
+
     if full_docs:
         full_jobs = by_kind(full_docs, "Job")
-        expect(len(full_jobs) == 2, "全开关渲染出 migrate + bucket-init 两个 Job")
+        expect(len(full_jobs) == 3, "全开关渲染出 migrate + bucket-init + embedding-dim 三个 Job")
         bucket_jobs = [doc for doc in full_jobs if doc["metadata"]["name"].endswith("-bucket-init")]
         expect(len(bucket_jobs) == 1, "minio.enabled=true 时渲染桶初始化 Job")
         if bucket_jobs:
@@ -506,6 +555,23 @@ def check_helm(values):
     expect(values.get("migrations", {}).get("args") == ["-dir", "/app/migrations"], "迁移 Job 参数与 cmd/migrate 一致")
     expect(values.get("config", {}).get("llm", {}).get("apiStyle") == "chat", "helm config.llm.apiStyle 默认 chat")
     expect(values.get("config", {}).get("s3", {}).get("autoCreateBucket") == "true", "helm 默认 S3_AUTO_CREATE_BUCKET=true")
+    expect(values.get("config", {}).get("embedding", {}).get("dim") == "1024", "helm EMBEDDING_DIM 默认 1024")
+    expect(values.get("config", {}).get("embedding", {}).get("model") == "bge-m3", "helm EMBEDDING_MODEL 默认 bge-m3")
+    expect(
+        values.get("config", {}).get("rerank", {}).get("model") == "bge-reranker-v2-m3",
+        "helm RERANK_MODEL 默认 bge-reranker-v2-m3",
+    )
+    expect(values.get("xinference", {}).get("enabled") is False, "helm xinference 默认关闭")
+    expect(values.get("xinference", {}).get("service", {}).get("port") == 9997, "helm xinference 端口 9997")
+    expect(
+        values.get("xinference", {}).get("hfEndpoint") == "https://hf-mirror.com",
+        "helm xinference 使用 HF 镜像站",
+    )
+    expect(bool(values.get("xinference", {}).get("external", {}).get("baseUrl")), "helm 提供外部 Xinference 地址")
+    expect(
+        values.get("migrations", {}).get("dimensionAdjust", {}).get("enabled") is True,
+        "维度调整 Job 默认启用",
+    )
 
     for component in ("web", "server", "worker", "parser"):
         section_values = values.get(component, {})
@@ -598,6 +664,20 @@ def check_helm(values):
                 return doc.get("stringData", {})
         return {}
 
+    xinf_docs = run_helm_template(["--set", "xinference.enabled=true"]) or []
+    xinf_sets = [d for d in xinf_docs if d.get("kind") == "StatefulSet" and d["metadata"]["name"].endswith("-xinference")]
+    expect(len(xinf_sets) == 1, "xinference.enabled=true 时渲染 StatefulSet")
+    if xinf_sets:
+        spec = xinf_sets[0]["spec"]
+        expect(spec.get("volumeClaimTemplates"), "Xinference StatefulSet 使用 PVC 缓存模型")
+        env_map = {item["name"]: item.get("value") for item in spec["template"]["spec"]["containers"][0].get("env", [])}
+        expect(env_map.get("HF_ENDPOINT") == "https://hf-mirror.com", "Xinference 渲染 HF_ENDPOINT")
+        xinf_cm = [d for d in xinf_docs if d.get("kind") == "ConfigMap"][0]["data"]
+        expect(
+            xinf_cm.get("EMBEDDING_BASE_URL") == "http://ai-knowledge-xinference:9997/v1",
+            "开启 xinference 后 EMBEDDING_BASE_URL 指向集群内 Service",
+        )
+
     defaults = rendered_secret_data([])
     expect(defaults.get("S3_ACCESS_KEY") == "ai-knowledge", "自建 MinIO 时 S3 access key 默认复用 root 用户")
     expect(defaults.get("S3_SECRET_KEY") == "CHANGE_ME_MINIO_PASSWORD", "自建 MinIO 时 S3 secret key 默认复用 root 密码")
@@ -687,8 +767,16 @@ def main():
 
     section(".env.example")
     expect(bool(env), ".env.example 至少声明一个变量")
-    for key in ("IMAGE_TAG", "DATABASE_URL", "JWT_SECRET", "PARSER_BASE_URL", "EMBEDDING_DIM"):
+    for key in (
+        "IMAGE_TAG", "DATABASE_URL", "JWT_SECRET", "PARSER_BASE_URL", "EMBEDDING_DIM",
+        "XINFERENCE_IMAGE", "XINFERENCE_PORT", "XINFERENCE_MEMORY_LIMIT", "HF_ENDPOINT",
+        "EMBEDDING_BASE_URL", "EMBEDDING_MODEL", "RERANK_BASE_URL", "RERANK_MODEL",
+    ):
         expect(key in env, ".env.example 声明 {}".format(key))
+    expect(env.get("EMBEDDING_DIM") == "1024", ".env.example EMBEDDING_DIM 默认 1024")
+    expect(env.get("EMBEDDING_MODEL") == "bge-m3", ".env.example EMBEDDING_MODEL 默认 bge-m3")
+    expect(env.get("RERANK_MODEL") == "bge-reranker-v2-m3", ".env.example RERANK_MODEL 默认 bge-reranker-v2-m3")
+    expect(env.get("HF_ENDPOINT", "").startswith("https://"), ".env.example HF_ENDPOINT 使用 https 镜像站")
 
     check_credentials(env)
     check_compose(env)

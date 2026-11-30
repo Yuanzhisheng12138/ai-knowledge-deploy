@@ -69,6 +69,14 @@ migrations:
     limits:
       cpu: 200m
       memory: 256Mi
+  # 当 embedding 维度与 server 初始迁移（vector(1536)）不一致时，
+  # 在迁移后把空表的列与 HNSW 索引调整为 config.embedding.dim。
+  # 表内已有向量时会失败并给出重新向量化提示，避免静默丢数据。
+  dimensionAdjust:
+    enabled: true
+    image:
+      repository: pgvector/pgvector
+      tag: pg16
 
 web:
   enabled: true
@@ -288,15 +296,18 @@ config:
     apiStyle: chat
     timeoutSeconds: "120"
   embedding:
+    # 留空时自动指向自建 Xinference 或 xinference.external.baseUrl
     baseUrl: ""
-    model: ""
-    # 必须与 embedding 模型输出维度一致
-    dim: "1536"
-    timeoutSeconds: "30"
+    model: bge-m3
+    # 必须与 embedding 模型输出维度、数据库 vector 列一致。
+    # bge-m3 为 1024 维；server 初始迁移按 1536 建表，
+    # chart 会在 dim != 1536 时通过 dimension Job 自动调整空表。
+    dim: "1024"
+    timeoutSeconds: "60"
   rerank:
     baseUrl: ""
-    model: ""
-    timeoutSeconds: "30"
+    model: bge-reranker-v2-m3
+    timeoutSeconds: "60"
   s3:
     bucket: ai-knowledge
     region: ""
@@ -426,3 +437,40 @@ networkPolicy:
     kubernetes.io/metadata.name: kube-system
   # 额外的 server/worker egress 规则，例如访问监控或私有模型服务
   extraEgress: []
+
+# -----------------------------------------------------------------------------
+# 可选：本地 Xinference（BGE-M3 embedding + BGE-Reranker-v2-M3 rerank）
+# 默认关闭：模型推理建议独立部署在有 GPU/大内存的节点上；开启后为单副本
+# StatefulSet + PVC，权重缓存在 PVC 中（首次下载约 4.5GB）。
+# 关闭时通过 xinference.external.baseUrl 指向外部 Xinference。
+# -----------------------------------------------------------------------------
+xinference:
+  enabled: false
+  image:
+    repository: xprobe/xinference
+    tag: latest
+  replicas: 1
+  service:
+    port: 9997
+  # 容器内模型缓存目录（挂载 PVC）
+  home: /root/.xinference
+  # huggingface.co 不可达时必须使用镜像站
+  hfEndpoint: https://hf-mirror.com
+  # 可选：改用 ModelScope 下载（需镜像包含 modelscope），与 hfEndpoint 二选一
+  modelSrc: ""
+  persistence:
+    size: 30Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "4"
+      memory: 16Gi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # 默认关闭时 embedding/rerank 指向这里
+  external:
+    baseUrl: "http://xinference.example.internal:9997/v1"

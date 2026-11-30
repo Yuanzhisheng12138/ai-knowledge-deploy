@@ -67,6 +67,19 @@ ai-knowledge 已部署到命名空间 {{ .Release.Namespace }}（chart {{ .Chart
 {{- else }}
    - PostgreSQL：外部实例（DATABASE_URL 由 Secret 提供）
 {{- end }}
+{{- if .Values.xinference.enabled }}
+   - 本地 Xinference：svc/{{ include "ai-knowledge.fullname" . }}-xinference:{{ .Values.xinference.service.port }}
+     首次使用需在 Pod 内加载模型（权重约 4.5GB，缓存在 PVC）：
+       kubectl -n {{ .Release.Namespace }} exec -it sts/{{ include "ai-knowledge.fullname" . }}-xinference -- \
+         xinference launch --model-name bge-m3 --model-type embedding --model-uid bge-m3
+       kubectl -n {{ .Release.Namespace }} exec -it sts/{{ include "ai-knowledge.fullname" . }}-xinference -- \
+         xinference launch --model-name bge-reranker-v2-m3 --model-type rerank --model-uid bge-reranker-v2-m3
+     EMBEDDING_BASE_URL / RERANK_BASE_URL 已指向该 Service 的 /v1。
+{{- else }}
+   - 本地模型：xinference.enabled=false，embedding/rerank 指向外部
+     {{ .Values.xinference.external.baseUrl }}
+     如需集群内自建：--set xinference.enabled=true（建议在有 GPU/大内存的节点）。
+{{- end }}
 {{- if .Values.minio.enabled }}
    - 内置 MinIO：svc/{{ include "ai-knowledge.fullname" . }}-minio（Deployment 使用 Recreate + RWO PVC）
 {{- if .Values.buckets.init.enabled }}

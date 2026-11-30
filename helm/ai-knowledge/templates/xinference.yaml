@@ -1,0 +1,119 @@
+{{- if .Values.xinference.enabled }}
+{{- /* 可选本地模型服务：单副本 StatefulSet，模型缓存在 PVC 中。 */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-xinference
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: xinference
+spec:
+  # 仅集群内访问：server/worker 通过 EMBEDDING_BASE_URL 调用
+  type: ClusterIP
+  selector:
+    {{- include "ai-knowledge.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: xinference
+  ports:
+    - name: api
+      port: {{ .Values.xinference.service.port }}
+      targetPort: api
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-xinference
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: xinference
+spec:
+  serviceName: {{ include "ai-knowledge.fullname" . }}-xinference
+  replicas: {{ .Values.xinference.replicas }}
+  selector:
+    matchLabels:
+      {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: xinference
+  template:
+    metadata:
+      labels:
+        {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: xinference
+    spec:
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: xinference
+          image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.xinference.image.repository "tag" .Values.xinference.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.xinference.service.port }}
+              protocol: TCP
+          env:
+            # huggingface.co 在部分网络不可达，必须使用镜像站
+            - name: HF_ENDPOINT
+              value: {{ .Values.xinference.hfEndpoint | quote }}
+            - name: XINFERENCE_HOME
+              value: {{ .Values.xinference.home | quote }}
+            {{- with .Values.xinference.modelSrc }}
+            - name: XINFERENCE_MODEL_SRC
+              value: {{ . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.xinference.home }}
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            # 镜像启动即可响应；模型加载在 launch 后发生，阈值给足
+            httpGet:
+              path: /v1/models
+              port: api
+            failureThreshold: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /v1/models
+              port: api
+            failureThreshold: 3
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /v1/models
+              port: api
+            failureThreshold: 6
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            {{- toYaml .Values.xinference.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.xinference.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.xinference.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.xinference.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- with .Values.xinference.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.xinference.persistence.size }}
+{{- end }}

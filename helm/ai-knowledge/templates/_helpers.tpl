@@ -237,3 +237,30 @@ S3 凭据：显式配置优先；自建 MinIO 时默认复用 root 账号，避�
 {{- define "ai-knowledge.minioSecretName" -}}
 {{- .Values.minio.auth.existingSecret | default (printf "%s-minio" (include "ai-knowledge.fullname" .)) -}}
 {{- end }}
+
+{{/*
+Embedding base URL：
+  - config.embedding.baseUrl 显式配置优先
+  - 否则自建 Xinference 时指向集群内 Service
+  - 否则使用 xinference.external.baseUrl
+*/}}
+{{- define "ai-knowledge.embeddingBaseUrl" -}}
+{{- if .Values.config.embedding.baseUrl -}}
+{{- .Values.config.embedding.baseUrl -}}
+{{- else if .Values.xinference.enabled -}}
+{{- printf "http://%s-xinference:%v/v1" (include "ai-knowledge.fullname" .) .Values.xinference.service.port -}}
+{{- else -}}
+{{- .Values.xinference.external.baseUrl -}}
+{{- end -}}
+{{- end }}
+
+{{/* Rerank base URL：逻辑同 embedding */}}
+{{- define "ai-knowledge.rerankBaseUrl" -}}
+{{- if .Values.config.rerank.baseUrl -}}
+{{- .Values.config.rerank.baseUrl -}}
+{{- else if .Values.xinference.enabled -}}
+{{- printf "http://%s-xinference:%v/v1" (include "ai-knowledge.fullname" .) .Values.xinference.service.port -}}
+{{- else -}}
+{{- .Values.xinference.external.baseUrl -}}
+{{- end -}}
+{{- end }}

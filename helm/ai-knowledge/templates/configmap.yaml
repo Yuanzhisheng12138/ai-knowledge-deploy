@@ -27,11 +27,11 @@ data:
   LLM_MODEL: {{ .Values.config.llm.model | quote }}
   LLM_API_STYLE: {{ .Values.config.llm.apiStyle | quote }}
   LLM_TIMEOUT_SECONDS: {{ .Values.config.llm.timeoutSeconds | quote }}
-  EMBEDDING_BASE_URL: {{ .Values.config.embedding.baseUrl | quote }}
+  EMBEDDING_BASE_URL: {{ include "ai-knowledge.embeddingBaseUrl" . | quote }}
   EMBEDDING_MODEL: {{ .Values.config.embedding.model | quote }}
   EMBEDDING_DIM: {{ .Values.config.embedding.dim | quote }}
   EMBEDDING_TIMEOUT_SECONDS: {{ .Values.config.embedding.timeoutSeconds | quote }}
-  RERANK_BASE_URL: {{ .Values.config.rerank.baseUrl | quote }}
+  RERANK_BASE_URL: {{ include "ai-knowledge.rerankBaseUrl" . | quote }}
   RERANK_MODEL: {{ .Values.config.rerank.model | quote }}
   RERANK_TIMEOUT_SECONDS: {{ .Values.config.rerank.timeoutSeconds | quote }}
   JWT_TTL_HOURS: {{ .Values.config.jwt.ttlHours | quote }}

@@ -22,6 +22,11 @@
 #
 # 环境变量:
 #   CONTAINER_RUNTIME=podman|docker  强制指定运行时（默认自动探测）
+#
+# 迁移后还会核对 document_chunks.embedding 的维度与 EMBEDDING_DIM：
+#   - 一致：跳过；
+#   - 不一致且表为空：自动按 scripts/sql/embedding-dim.sql 调整（安全）；
+#   - 不一致且表非空：打印告警，需重新向量化后再切换。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -205,3 +210,46 @@ fi
 
 "${cmd[@]}"
 echo "迁移完成。"
+
+# ---------------------------------------------------------------------------
+# 维度自检：server 仓库的初始迁移按 vector(1536) 建表，
+# 使用 bge-m3（1024 维）时必须把列和 HNSW 索引一起调整。
+# 只在表为空时自动执行，避免静默丢向量。
+# ---------------------------------------------------------------------------
+PG_IMAGE="${PG_IMAGE:-pgvector/pgvector:pg16}"
+EXPECTED_DIM="${EMBEDDING_DIM:-}"
+SQL_FILE="${SCRIPT_DIR}/sql/embedding-dim.sql"
+
+if [[ -n "${EXPECTED_DIM}" && -f "${SQL_FILE}" ]]; then
+  current_dim="$("${RUNTIME}" run --rm --pull=never --network "${NETWORK_NAME}" "${PG_IMAGE}" \
+    psql "${DATABASE_URL}" -tAc \
+    "SELECT COALESCE((SELECT atttypmod FROM pg_attribute WHERE attrelid='document_chunks'::regclass AND attname='embedding'), -1)" \
+    2>/dev/null || true)"
+  current_dim="$(printf '%s' "${current_dim}" | tr -d '[:space:]')"
+
+  if [[ -z "${current_dim}" ]]; then
+    echo "提示: 无法读取 document_chunks.embedding 维度（表可能尚不存在），跳过维度自检。" >&2
+  elif [[ "${current_dim}" == "-1" ]]; then
+    echo "提示: document_chunks.embedding 列不存在，跳过维度自检。" >&2
+  elif [[ "${current_dim}" == "${EXPECTED_DIM}" ]]; then
+    echo "向量维度一致: vector(${current_dim})"
+  else
+    rows="$("${RUNTIME}" run --rm --pull=never --network "${NETWORK_NAME}" "${PG_IMAGE}" \
+      psql "${DATABASE_URL}" -tAc "SELECT count(*) FROM document_chunks" 2>/dev/null || echo "")"
+    rows="$(printf '%s' "${rows}" | tr -d '[:space:]')"
+    if [[ "${rows}" == "0" ]]; then
+      echo "调整向量维度: vector(${current_dim}) -> vector(${EXPECTED_DIM})（表为空，安全）"
+      "${RUNTIME}" run --rm --pull=never --network "${NETWORK_NAME}" "${PG_IMAGE}" \
+        psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -v "dim=${EXPECTED_DIM}" -f /dev/stdin <"${SQL_FILE}"
+    else
+      cat >&2 <<EOF
+警告: document_chunks.embedding 是 vector(${current_dim})，但 EMBEDDING_DIM=${EXPECTED_DIM}。
+      表内有 ${rows} 行向量，不能自动调整（会丢失数据）。请：
+        1) 清空/重建 document_chunks，或
+        2) 用新维度模型重新向量化历史文档，
+        3) 再执行: psql "\$DATABASE_URL" -v dim=${EXPECTED_DIM} -f ${SQL_FILE}
+      在此之前上传会因维度不匹配而 failed。
+EOF
+    fi
+  fi
+fi
