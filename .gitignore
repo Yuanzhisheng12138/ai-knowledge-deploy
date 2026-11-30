@@ -11,6 +11,9 @@
 /ai-knowledge-*.sql
 *.part
 
+# 用户提供的架构规划原文，仅本地保留，不纳入版本管理
+/docs/ai-knowledge-base.md
+
 # 系统与编辑器
 .DS_Store
 Thumbs.db
