@@ -86,19 +86,24 @@ sequenceDiagram
     participant L as 远程 LLM
     U->>S: POST /api/v1/chat/sessions/:id/messages
     S->>R: Search(query)
-    alt Embedding 可用
+    par 并行召回
         R->>E: embed(query)
-        R->>S: 向量检索(cosine, HNSW)
-    else Embedding 不可用
-        R->>S: 关键词检索(FTS + ILIKE)
+        R->>S: 向量召回(cosine, HNSW, top_k)
+    and
+        R->>S: 关键词召回(FTS + ILIKE, top_k)
     end
+    R->>R: RRF 融合 + 按 chunk 去重
     S->>H: POST /v1/rerank（可选，失败仅告警）
     S->>L: POST /chat/completions 或 /responses (stream)
     L-->>S: token 流
     S-->>U: SSE: citations / delta / done
 ```
 
-- 向量检索不可用时自动回退关键词检索（全文 + ILIKE），保证基础可用性。
+- 检索是**并行两路**：向量召回（HNSW）与关键词召回（全文 + ILIKE）各取
+  `RETRIEVAL_VECTOR_TOP_K` / `RETRIEVAL_KEYWORD_TOP_K`，用 RRF
+  （`score = Σ 1/(k+rank)`，k = `RETRIEVAL_FUSION_K`）融合并按 chunk 去重；
+  融合结果再交给 rerank 取 `RETRIEVAL_RERANK_TOP_N` 条。
+- 单路失败只告警并继续用另一路；两路都失败才返回错误。
 - Rerank 失败不会中断问答，只保留原检索顺序。
 - LLM 未配置时回退本地 echo（仅用于演示流式链路），配置后使用真实模型。
 - 协议由 `LLM_API_STYLE` 选择：`chat`（默认）或 `responses`。
@@ -137,7 +142,7 @@ sequenceDiagram
 
 ## 6. 扩展方向
 
-- 检索质量：RRF 融合、chunk 策略、中文分词（zhparser / pg_jieba）。
+- 检索质量：RRF 的加权/学习式融合、chunk 策略、中文分词（zhparser / pg_jieba）。
 - 企业能力：RBAC、审计、限流、多租户隔离。
 - 模型服务：GPU 节点、独立部署、模型热切换与灰度。
 - 可观测性：Prometheus 指标、结构化日志聚合、链路追踪。

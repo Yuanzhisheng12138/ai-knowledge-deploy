@@ -152,3 +152,18 @@ Podman machine 注入的代理，导致远程 LLM 网关 DNS 解析超时。
 的备选路径，不改业务代码，只改 `EMBEDDING_BASE_URL` / `RERANK_BASE_URL`。
 **影响**：两条路径共用同一 OpenAI 兼容契约，可以随时切换；宿主机方案需要
 把 `host.containers.internal` 加入 `EXTRA_NO_PROXY`，并自行管理进程生命周期。
+
+---
+
+## ADR-014 混合检索采用并行召回 + RRF 融合
+
+**日期**：2026-11-30
+**背景**：早期实现是「向量优先、失败再回退关键词」的串行方案：向量可用时
+关键词结果完全不参与，中文专有名词与型号容易漏召回；且向量服务抖动会直接
+改变检索行为。
+**决策**：向量召回与关键词召回**并行执行**，各自取 `RETRIEVAL_VECTOR_TOP_K` /
+`RETRIEVAL_KEYWORD_TOP_K`，用 RRF（`score = Σ 1/(k+rank)`，
+`RETRIEVAL_FUSION_K`，默认 60）融合并按 `chunk_id` 去重，再交给 rerank
+取 `RETRIEVAL_RERANK_TOP_N`。单路失败只告警并用另一路；两路都失败才报错。
+**影响**：召回更稳、对单路故障降级友好；多一次数据库/模型调用。旧的
+「向量优先 + 关键词兜底」描述已废弃，文档与 ADR 不再使用该说法。

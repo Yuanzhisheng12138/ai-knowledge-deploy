@@ -29,7 +29,7 @@
 - 知识库：CRUD、成员表预留。
 - 文档：上传到对象存储（S3 或本地回退）、任务入队、状态机、失败原因落库。
 - 异步：`cmd/worker` 轮询 `document_tasks`（`SKIP LOCKED`，最多 3 次）。
-- RAG：解析 → 切分 → embedding → 写入 chunks；检索支持向量优先 + 关键词兜底；
+- RAG：解析 → 切分 → embedding → 写入 chunks；检索为**向量与关键词并行召回**，用 RRF（Reciprocal Rank Fusion）融合去重后再 rerank 取 top_n；单路失败降级为另一路，两路都失败才报错；
   rerank 可选；LLM 支持 chat/responses 两种协议与 SSE 流式。
 - 迁移：`0001_init`、`0002_embedding_dim_1024`（1024 维 + 向量元数据 + 重新入队）。
 - 配置：`applyEnv` 覆盖全部运行参数（部署侧已全部转发，见 4.1）。
@@ -89,7 +89,7 @@
 
 | 项 | 说明 |
 | --- | --- |
-| 检索融合 | 目前是「向量优先 / 关键词兜底」，未做 RRF 加权融合 |
+| 检索融合调优 | RRF 已实现（k 可配）；尚未做加权/学习式融合与查询改写 |
 | 中文分词 | `to_tsvector('simple')` 对中文效果有限，建议 zhparser / pg_jieba |
 | 权限模型 | 有成员表，未实现角色与数据隔离校验 |
 | 模型管理 | `model_configs` 表预留，未接入运行时切换 |
