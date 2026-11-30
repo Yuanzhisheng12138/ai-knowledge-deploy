@@ -1,0 +1,99 @@
+# 项目进度
+
+记录各仓库的完成度与**实际验证过**的能力。未验证的内容明确标注，避免把
+「代码写完」当成「已经可用」。
+
+最后更新：2026-11-30
+
+## 1. 概览
+
+| 仓库 | 阶段 | 状态 |
+| --- | --- | --- |
+| ai-knowledge-web | 阶段一（MVP） | 主要页面完成，可联调 |
+| ai-knowledge-server | 阶段一（MVP） | 核心链路完成，含 SSE 与异步任务 |
+| ai-knowledge-parser | 阶段一（MVP） | 多格式解析完成，Docling 可选 |
+| ai-knowledge-deploy | 阶段一 + 生产化 | Compose 全链路打通；Helm 完成静态验证，未上真实集群 |
+
+## 2. 各仓库完成度
+
+### 2.1 ai-knowledge-web
+
+- 页面：登录、知识库列表、知识库详情（文档/检索）、对话、设置、404。
+- 路由使用 history 模式，需要网关/Ingress 做回退（已实现）。
+- API 基址通过 `VITE_API_BASE_URL`（默认 `/api/v1`）在构建期注入。
+- 生产镜像为 Nginx 托管静态资源，`API_UPSTREAM` 可通过环境变量覆盖。
+
+### 2.2 ai-knowledge-server
+
+- 认证：注册/登录/JWT/`/auth/me`，密码 bcrypt。
+- 知识库：CRUD、成员表预留。
+- 文档：上传到对象存储（S3 或本地回退）、任务入队、状态机、失败原因落库。
+- 异步：`cmd/worker` 轮询 `document_tasks`（`SKIP LOCKED`，最多 3 次）。
+- RAG：解析 → 切分 → embedding → 写入 chunks；检索支持向量优先 + 关键词兜底；
+  rerank 可选；LLM 支持 chat/responses 两种协议与 SSE 流式。
+- 迁移：`0001_init`、`0002_embedding_dim_1024`（1024 维 + 向量元数据 + 重新入队）。
+- 配置：`applyEnv` 覆盖全部运行参数（部署侧已全部转发，见 4.1）。
+
+### 2.3 ai-knowledge-parser
+
+- 解析器：PDF（pypdf）、DOCX、XLSX/XLSM、Markdown、纯文本；Docling 适配器按开关启用。
+- 接口：`POST /api/v1/parse`（multipart `file`）、`GET /api/v1/health`。
+- 限制：`PARSER_MAX_FILE_SIZE_MB`（默认 100）、`PARSER_TEMP_DIR`、解析超时。
+- 错误：400/413/415/422/504，均为可读信息。
+
+### 2.4 ai-knowledge-deploy
+
+- Compose：7 服务（web/server/worker/parser/postgres/minio/nginx）+ 可选 xinference。
+- 网关：SPA 回退、`/api` 反代、`/parse` 404、gzip、100m、SSE 配置。
+- 脚本：dev-up/down、db-migrate（含维度自检）、backup-db、check-env、
+  model-up/status、validate-config（397 项断言）。
+- Helm：迁移 hook、维度 hook、bucket-init、SA、安全上下文、分层探针、
+  滚动更新、PDB/HPA/NetworkPolicy、可选 Xinference、S3/PVC 渲染期校验。
+- 纯 YAML：`make k8s-render` 生成快照（25 个资源）。
+
+## 3. 已实际验证（证据可复现）
+
+| 验证项 | 结果 | 方式 |
+| --- | --- | --- |
+| Compose 全栈启动 | 7 个容器 healthy | `podman ps` |
+| 数据库迁移 | `0001`、`0002` 均应用；`vector(1024)`；HNSW 存在 | `psql` 查询 |
+| 注册/登录/建库 | 201 / 200 / 201 | curl |
+| 文档上传 | 201，状态 `pending → embedding → failed` | curl |
+| 无 Xinference 时的失败 | 明确错误：`... lookup xinference ... no such host`，任务重试 3 次后 failed | worker 日志 + DB |
+| 真实 LLM 问答 | SSE 返回 `citations` + 36 个 `delta` + `done`，内容为真实回答 | curl |
+| 内部调用绕过代理 | 临时服务占用 `xinference` 别名，server 收到 `POST /v1/embeddings` | 伪造服务日志 |
+| parser 探针抗代理 | 由 unhealthy 恢复 healthy（改 TCP 探针） | `podman ps` |
+| Helm 渲染 | 默认 11、开 xinference 13、全开关 26 个资源；k8s 1.29 strict schema 全部通过 | helm + kubernetes-validate |
+| 维度 Job 脚本 | 空表自动 1536→1024；重复执行幂等；非空表拒绝并提示 | 临时数据库 |
+
+## 4. 已知缺口
+
+### 4.1 未完成的环境验证
+
+- **Xinference amd64 在 arm64 上的可用性**：镜像为 linux/amd64，需要 qemu 转译；
+  尚未完成「启动 + 加载模型 + 推理延迟」实测。若不可用，改用宿主机原生运行
+  （见 [models.md](models.md) 5.3）。
+- **真实 Kubernetes 集群**：没有集群，chart 仅通过 lint/template/schema 验证，
+  未执行 `kubectl apply`；NetworkPolicy 的 CNI 行为、HPA 扩缩、PVC 绑定、
+  Ingress/TLS、IRSA 均未验证。
+- **413 与长连接 SSE**：未专门压测。
+
+### 4.2 待补齐的功能
+
+| 项 | 说明 |
+| --- | --- |
+| 检索融合 | 目前是「向量优先 / 关键词兜底」，未做 RRF 加权融合 |
+| 中文分词 | `to_tsvector('simple')` 对中文效果有限，建议 zhparser / pg_jieba |
+| 权限模型 | 有成员表，未实现角色与数据隔离校验 |
+| 模型管理 | `model_configs` 表预留，未接入运行时切换 |
+| 可观测性 | 仅结构化日志与健康检查，无指标/追踪 |
+| 评估 | `internal/eval` 只是骨架，未建立测试集与基线 |
+| 备份演练 | 脚本可用，未做恢复演练 |
+
+## 5. 下一步建议
+
+1. 完成 Xinference 性能实测，决定「容器内 qemu」还是「宿主机原生 + host.containers.internal」。
+2. 在真实集群跑一次完整安装（含迁移 hook、bucket-init、Ingress、TLS）。
+3. 建立 RAG 评测集，量化 rerank 与 chunk 策略收益。
+4. 补齐 RBAC 与审计，满足企业场景。
+5. 接入 Prometheus/Grafana 与告警，完善备份恢复演练。

@@ -4,6 +4,22 @@
 
 > 本仓库**不包含业务代码**，也不构建应用镜像。镜像由各自的代码仓库构建并推送，这里只引用固定版本。
 
+## 文档
+
+完整的平台文档在 [docs/README.md](docs/README.md)（文档中心），按主题分为：
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | 系统拓扑、入库与问答链路、数据模型 |
+| [docs/tech-stack.md](docs/tech-stack.md) | 技术栈与选型理由、明确不引入的组件 |
+| [docs/api-contract.md](docs/api-contract.md) | 网关路由、端口与健康检查、业务接口概览 |
+| [docs/deployment.md](docs/deployment.md) | Podman 本地部署、Helm/K8s、代理、密钥、备份 |
+| [docs/models.md](docs/models.md) | LLM / Embedding / Rerank 配置、维度迁移、评估 |
+| [docs/progress.md](docs/progress.md) | 各仓库完成度与已实际验证的能力 |
+| [docs/decisions.md](docs/decisions.md) | 关键架构决策记录（ADR） |
+
+本 README 侧重**怎么把栈跑起来**；文档中心侧重**为什么这样设计、当前状态如何**。
+
 ## 整体拓扑
 
 ```mermaid
@@ -538,7 +554,9 @@ Podman Desktop 与宿主机代理软件（Clash、Surge、企业网关）会把
 - compose 为**每个服务**注入 `NO_PROXY` / `no_proxy`，包含
   `localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx`
   以及 `ai-knowledge_<service>_1` 容器名形式；
-- `HTTP_PROXY` / `HTTPS_PROXY`（含小写）用 `${...:-}` 透传，**不写死代理地址**，未设置则为空；
+- `HTTP_PROXY` / `HTTPS_PROXY` **不在 compose 中声明**：容器继承 Podman machine /
+  Podman Desktop 注入的代理，外部 LLM 网关才能访问。若显式写成空值，会覆盖注入值，
+  导致外部请求无法解析（这是实测踩过的坑）；
 - 追加企业域名：在 `.env` 中设置 `EXTRA_NO_PROXY=.corp.example,.svc.local`（逗号分隔、不带空格），
   compose 会自动拼到 `NO_PROXY` 末尾；
 - 健康检查绕开代理：parser / xinference 使用 TCP 连接探测；server / web / nginx 的

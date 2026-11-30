@@ -1,0 +1,200 @@
+# 部署指南
+
+三种使用场景：
+
+| 场景 | 方式 | 入口 |
+| --- | --- | --- |
+| 本机开发 / 演示 | Podman（或 Docker）Compose | [本地开发](#1-本地开发podman) |
+| 生产 / 测试集群 | Helm Chart（推荐）或纯 YAML 快照 | [Kubernetes](#2-kubernetesk8s) |
+| 无 Helm 的 GitOps | `k8s/manifests/ai-knowledge.yaml` | [纯 YAML](#3-纯-yaml-不使用-helm) |
+
+镜像由三个应用仓库构建，本仓库只引用 `${IMAGE_TAG}`；本地联调可用
+`docker-compose.yml` 内置的 build 段从同级仓库构建。
+
+## 1. 本地开发（Podman）
+
+### 1.1 前置
+
+- Podman 5.x（macOS 需 `podman machine`），或 Docker 24+ 与 Compose v2。
+- `python3 -m pip install --user podman-compose`（Podman 场景）。
+- 三个应用仓库与本仓库同级：`ai-knowledge-web` / `ai-knowledge-server` /
+  `ai-knowledge-parser` / `ai-knowledge-deploy`。
+
+### 1.2 基础镜像与构建
+
+```bash
+for img in library/golang:1.23-alpine library/alpine:3.20 library/node:20-alpine \
+           library/nginx:1.27-alpine library/python:3.12-slim; do
+  podman pull "docker.m.daocloud.io/$img" && podman tag "docker.m.daocloud.io/$img" "docker.io/$img"
+done
+podman pull docker.m.daocloud.io/pgvector/pgvector:pg16
+podman tag docker.m.daocloud.io/pgvector/pgvector:pg16 docker.io/pgvector/pgvector:pg16
+
+# MinIO 官方镜像在受限网络不可达时使用回退镜像（见 scripts/podman/）
+podman pull docker.m.daocloud.io/bitnamilegacy/minio:latest
+podman build -f scripts/podman/minio-fallback.Dockerfile -t minio/minio:latest scripts/podman
+
+python3 -m podman_compose build        # 构建 web/server/parser
+```
+
+> 本机实测：应用镜像构建可复用层缓存；server Dockerfile 默认
+> `GOPROXY=https://goproxy.cn,direct`，受限网络下 `go mod download` 可完成。
+
+### 1.3 配置与启动
+
+```bash
+cp .env.example .env      # 修改 JWT_SECRET / POSTGRES_PASSWORD / MINIO_ROOT_PASSWORD
+scripts/check-env.sh
+python3 -m podman_compose up -d
+podman ps --format '{{.Names}}\t{{.Status}}'   # 期望 7 个 healthy
+```
+
+七个服务：`postgres`、`minio`、`parser`、`server`、`worker`、`web`、`nginx`。
+`xinference` 属于 profile `models`，默认不启动。
+
+### 1.4 初始化
+
+```bash
+scripts/db-migrate.sh          # 执行 0001 + 0002，并自检向量维度
+```
+
+- 迁移记录在 `schema_migrations`（`0001_init`、`0002_embedding_dim_1024`）。
+- `document_chunks.embedding` 应为 `vector(1024)`，并存在
+  `idx_chunks_embedding_hnsw`。
+- 桶：server 默认 `S3_AUTO_CREATE_BUCKET=true` 会幂等创建；也提供
+  `scripts/podman` 与 README 中的 `mc mb` / boto3 手动方式。
+
+### 1.5 本地模型（可选）
+
+```bash
+scripts/model-up.sh            # 启动 Xinference 并加载 bge-m3 / bge-reranker-v2-m3
+scripts/model-status.sh        # 查看已加载模型与实测维度
+```
+
+首次会下载约 4.5GB 权重（缓存卷 `xinference-cache`）。未启动模型时 server
+仍可启动，上传文档会进入 `failed` 并给出明确错误。
+
+## 2. Kubernetes（K8s）
+
+### 2.1 前置
+
+- Kubernetes ≥ 1.24（`autoscaling/v2`、`policy/v1`）。
+- Ingress Controller（默认假设 ingress-nginx）。
+- StorageClass（server 本地盘或内置 postgres/minio 需要）。
+- metrics-server（启用 HPA 时）。
+- 私有仓库 pull secret。
+
+### 2.2 Secret 外置
+
+```bash
+kubectl create namespace ai-knowledge
+kubectl -n ai-knowledge create secret generic ai-knowledge-secret \
+  --from-literal=DATABASE_URL='postgres://USER:PASS@HOST:5432/ai_knowledge?sslmode=require' \
+  --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=S3_ACCESS_KEY='...' \
+  --from-literal=S3_SECRET_KEY='...' \
+  --from-literal=LLM_API_KEY='...' \
+  --from-literal=EMBEDDING_API_KEY='' \
+  --from-literal=RERANK_API_KEY=''
+```
+
+生产建议配合 external-secrets / sealed-secrets；不要把密钥写进 `values.yaml`。
+
+### 2.3 安装
+
+```bash
+helm upgrade --install ai-knowledge helm/ai-knowledge \
+  --namespace ai-knowledge -f k8s/values-prod.yaml
+
+kubectl -n ai-knowledge get pods,svc,ingress
+kubectl -n ai-knowledge logs job/ai-knowledge-migrate   # 迁移 hook
+```
+
+chart 关键能力：
+
+- 迁移 Job（`pre-install/pre-upgrade`，weight -5）；维度 Job（weight -4）。
+- 共享 ServiceAccount（默认不挂载 token）、全局 imagePullSecrets。
+- 非 root（UID 10001）、只读根文件系统、drop ALL、RuntimeDefault seccomp。
+- startup / readiness / liveness 分层探针；worker 无 liveness。
+- 滚动更新 `maxUnavailable: 0`、宽限期可调、checksum 触发滚动。
+- 可选 PDB、HPA（autoscaling/v2）、topologySpread、反亲和、NetworkPolicy。
+- 可选内置 PostgreSQL / MinIO（MinIO 带 bucket-init Job）。
+
+### 2.4 回滚与迁移
+
+- `helm rollback` 不会回滚 SQL；回滚应用版本前确认数据库结构兼容。
+- 迁移只向前执行；`pre-upgrade` 使用升级前的 Secret。
+- `secret.create=true` 时 Secret 属于 release 资源，pre-install Job 早于创建，
+  首次安装会失败；生产请用 `existingSecret`。
+
+## 3. 纯 YAML（不使用 Helm）
+
+```bash
+make k8s-render        # helm template -> k8s/manifests/ai-knowledge.yaml
+kubectl apply -f k8s/manifests/ai-knowledge.yaml
+```
+
+快照顶部带 `GENERATED ... DO NOT EDIT`，改 chart 后必须重新生成。
+`kubectl apply` 不执行 Helm hook，迁移需要手动执行：
+
+```bash
+helm template ai-knowledge helm/ai-knowledge -f k8s/values-prod.yaml \
+  --show-only templates/migrate-job.yaml | kubectl -n ai-knowledge apply -f -
+```
+
+## 4. 代理环境
+
+容器可能被 Podman Desktop / Clash 注入 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`
+（常见写法 `127.0.0.0/8`）。这会导致：
+
+1. 健康检查被代理拦截（Python urllib 不识别 CIDR）→ 容器永远 unhealthy；
+2. 内部服务名（xinference、parser、minio）不在 NO_PROXY → 本地调用失败。
+
+处理方式：
+
+- compose 为每个服务声明 `NO_PROXY` / `no_proxy`，包含回环、内部服务名与
+  `ai-knowledge_<service>_1` 容器名；`EXTRA_NO_PROXY` 可追加企业域名。
+- **不**在 compose 中声明 `HTTP_PROXY` 空值，否则会覆盖 Podman machine 注入的
+  代理，导致外部 LLM 网关无法访问；外部代理继承自运行环境。
+- 探针绕开代理：parser/xinference 用 TCP，minio 用 `curl --noproxy '*'`，
+  wget 探针先清空代理变量（BusyBox wget 不支持 `--no-proxy`）。
+- Helm 通过 `global.proxy.extraNoProxy` 追加域名，ConfigMap 与各工作负载渲染
+  `NO_PROXY`（含 `.svc.cluster.local`）。
+
+验证：
+
+```bash
+podman exec ai-knowledge_server_1 sh -c 'echo "$NO_PROXY"'
+podman exec ai-knowledge_server_1 sh -c 'http_proxy= HTTP_PROXY= wget -qO- -T 3 http://xinference:9997/v1/models'
+```
+
+## 5. 密钥放在仓库外
+
+按推荐顺序：
+
+1. **shell 导出单项**（零文件）：`export LLM_API_KEY='...'`，未导出项仍来自 `.env`。
+2. **仓库外完整 env 文件**：`cp .env ~/.config/ai-knowledge/secrets.env`，
+   用 `scripts/dev-up.sh --env-file ...` 或
+   `python3 -m podman_compose --env-file ... up -d`。
+   注意 `--env-file` 是**替代**而非叠加；`dev-up.sh` 会检查四个关键变量。
+3. **直接写 `.env`**：已被 `.gitignore` 忽略，可用
+   `git check-ignore -v .env` 与 `git ls-files | grep '^.env$'` 验证。
+
+## 6. 备份与恢复
+
+- 数据库：`scripts/backup-db.sh --dir /backup --keep 14`（pg_dump + gzip）。
+  Podman 下等价命令见 README。
+- 对象存储：`backup-db.sh` 不覆盖；用云版本控制/跨区域复制，或 `mc mirror`。
+- K8s：托管数据库用云快照/PITR；PVC 用 VolumeSnapshot。
+
+## 7. 常见故障速查
+
+| 现象 | 排查 |
+| --- | --- |
+| 容器 unhealthy | 看 `podman logs`；确认探针路径、代理与端口 |
+| 文档一直 `pending` | worker 未运行或数据库任务未被领取 |
+| 文档 `failed` 且提到 embedding | Xinference 未启动/模型未加载/维度不一致 |
+| `expected 1536 dimensions, not 1024` | 数据库列与 `EMBEDDING_DIM` 不一致，见 [models.md](models.md) |
+| 上传 413 | Nginx/Ingress 与 `PARSER_MAX_FILE_SIZE_MB` 不一致 |
+| SSE 不流式 | 网关或中间层缓冲未关闭 |
+| 外部 LLM 解析超时 | 容器缺少代理（compose 覆盖了注入值） |

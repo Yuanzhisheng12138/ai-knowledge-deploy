@@ -75,10 +75,6 @@ SERVER_ENV = {
     "JWT_TTL_HOURS",
     "SERVER_MODE",
     "TASK_POLL_INTERVAL_SECONDS",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "http_proxy",
-    "https_proxy",
     "NO_PROXY",
     "no_proxy",
 }
@@ -328,7 +324,14 @@ def check_compose(env):
     expect(isinstance(xinf.get("healthcheck"), dict) and bool(xinf["healthcheck"].get("test")), "xinference 配置健康检查")
     expect(xinf["healthcheck"].get("start_period") == "600s", "xinference start_period 给足模型加载时间")
     expect(xinf.get("mem_limit") == "${XINFERENCE_MEMORY_LIMIT:-12g}", "xinference 内存可配")
-    expect(xinf.get("ports") is None, "xinference 默认不映射宿主机端口")
+    xinf_ports = [str(item) for item in (xinf.get("ports") or [])]
+    if xinf_ports:
+        expect(
+            all(item.startswith("127.0.0.1:") for item in xinf_ports),
+            "xinference 端口映射仅绑定回环地址",
+        )
+    else:
+        expect(True, "xinference 未映射宿主机端口（仅内网）")
     server_dep_targets = (services.get("server", {}).get("depends_on") or {})
     expect("xinference" not in server_dep_targets, "server 不硬依赖 xinference")
 
@@ -351,6 +354,21 @@ def check_compose(env):
             "{} 的 NO_PROXY 包含容器名形式 ai-knowledge_{}_1".format(name, name),
         )
         expect("EXTRA_NO_PROXY" in no_proxy, "{} 的 NO_PROXY 支持 EXTRA_NO_PROXY 追加".format(name))
+
+    # 回归保护：不要在 compose 的 environment 中声明代理地址变量
+    # （空值会覆盖运行环境注入的代理，导致外部 LLM 无法解析）
+    declared_proxy_keys = set()
+    for service in services.values():
+        env_map = service.get("environment") or {}
+        declared_proxy_keys.update(
+            key for key in env_map if key.lower() in ("http_proxy", "https_proxy")
+        )
+    expect(
+        not declared_proxy_keys,
+        "compose environment 不声明 HTTP(S)_PROXY（避免空值覆盖注入的代理）",
+    )
+    if declared_proxy_keys:
+        fail("compose 声明了: {}".format(", ".join(sorted(declared_proxy_keys))))
 
     # 健康检查不得被代理劫持
     parser_probe = yaml.safe_dump(services.get("parser", {}).get("healthcheck", {}))

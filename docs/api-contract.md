@@ -1,6 +1,12 @@
-# 网关路由与服务约定
+# 接口与路由约定
 
-本文档只描述**部署层**的约定：端口、路由、健康检查与内网调用关系。具体业务接口（请求体、响应结构）由 `ai-knowledge-server` 仓库维护。
+本文档描述**部署层**的约定：端口、路由、健康检查与内网调用关系，并给出对外
+API 的概览。业务接口的权威定义（请求体、响应结构、错误码细节）在
+`ai-knowledge-server/docs/api-contract.md`；前端与 parser 的契约见各自仓库的
+`docs/api-contract.md`。
+
+相关文档：[architecture.md](architecture.md) · [deployment.md](deployment.md) ·
+[models.md](models.md)
 
 ## 1. 对外路由（Nginx / Ingress）
 
@@ -57,7 +63,6 @@
 | `LLM_BASE_URL` | 空 | server | OpenAI 兼容接口 |
 | `EMBEDDING_BASE_URL` | `http://xinference:9997/v1` | server/worker | Xinference OpenAI 兼容端点 |
 | `RERANK_BASE_URL` | `http://xinference:9997/v1` | server | Xinference rerank 端点 |
-| `RERANK_BASE_URL` | 空 | server | 重排接口（可选） |
 
 约定：
 
@@ -67,7 +72,8 @@
 - parser 的 pydantic settings 使用 `env_prefix=PARSER_`，只识别 `PARSER_PORT`、`PARSER_MAX_FILE_SIZE_MB`、`PARSER_ENABLE_DOCLING`、`PARSER_TEMP_DIR`、`PARSER_LOG_LEVEL`，无前缀变量会被静默忽略。
 - `S3_ENDPOINT` 支持 `http://minio:9000` 与 `minio:9000` 两种写法（server 会从 scheme 推断是否使用 TLS）。
 - server 与 parser 的端口在 compose、Helm values、健康检查和本文档中必须同时修改，保持四处一致。
-- `EMBEDDING_DIM` 必须与 embedding 模型输出维度一致（默认 `1536`）。
+- `EMBEDDING_DIM` 必须与 embedding 模型输出维度、`document_chunks.embedding` 列一致
+  （当前默认 `1024`，对应 BGE-M3；迁移 `0002` 已把列改为 `vector(1024)`）。
 
 ## 4. SSE（流式响应）约定
 
@@ -100,3 +106,93 @@
 - 路由前缀 `/api/` 不在网关做重写，server 需要自行处理版本前缀（现有约定为 `/api/v1/...`）。
 - 新增对外路由时必须同步更新：`nginx/conf.d/default.conf`、`helm/ai-knowledge/templates/ingress.yaml`、`README.md` 与本文档。
 - 健康检查路径变更属于破坏性变更，需要同时修改 compose、Helm 与探针配置。
+
+---
+
+## 7. 业务接口概览（v1）
+
+前缀 `/api/v1`，除注册/登录外均需 `Authorization: Bearer <token>`。
+完整字段定义以 `ai-knowledge-server/docs/api-contract.md` 为准。
+
+### 7.1 认证
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/auth/register` | 注册（username 3–64，password ≥ 6） |
+| POST | `/auth/login` | 登录，返回 `token` 与 `user` |
+| GET | `/auth/me` | 当前用户 |
+
+### 7.2 知识库
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET / POST | `/knowledge-bases` | 列表 / 创建 |
+| GET / PUT / DELETE | `/knowledge-bases/:id` | 详情 / 更新 / 删除 |
+| POST | `/knowledge-bases/:id/documents` | 上传文档（multipart 字段 `file`） |
+| GET | `/knowledge-bases/:id/documents` | 文档列表 |
+| POST | `/knowledge-bases/:id/search` | 检索 `{query, top_k}` |
+
+### 7.3 文档
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/documents/:id` | 详情，含 `status` 与 `error_message` |
+| DELETE | `/documents/:id` | 删除 |
+
+状态流转：`pending → parsing → chunking → embedding → ready`，失败为 `failed`。
+任务最多重试 3 次，最终失败时 `error_message` 会保留可读原因
+（例如 embedding 服务不可达时包含 `xinference` 与 DNS 错误）。
+
+### 7.4 对话（SSE）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/chat/sessions` | 创建会话 `{knowledge_base_id, title}` |
+| GET | `/chat/sessions` | 会话列表 |
+| GET | `/chat/sessions/:id/messages` | 历史消息 |
+| POST | `/chat/sessions/:id/messages` | 提问，返回 `text/event-stream` |
+
+事件序列：
+
+```text
+event: citations
+data: {"citations":[...]}
+
+event: delta
+data: {"content":"字"}
+
+event: done
+data: {"message_id":"..."}
+```
+
+失败时为 `event: error`，`data.message` 为可读原因。未配置 LLM 时走本地
+echo 降级，仅用于验证流式链路。
+
+### 7.5 错误结构
+
+```json
+{"error": {"code": "not_found", "message": "route not found"}}
+```
+
+| HTTP | 场景 |
+| --- | --- |
+| 400 | 请求体不合法 |
+| 401 | 缺少或无效 token |
+| 404 | 路由/资源不存在（含网关 `/parse`） |
+| 409 | 用户名已存在 |
+| 413 | 上传超过限制 |
+| 500 | 服务内部错误 |
+| 502 / 504 | 网关转发失败 / 超时 |
+
+## 8. 内部调用契约
+
+| 调用方 | 被调方 | 地址 | 协议 |
+| --- | --- | --- | --- |
+| server / worker | parser | `PARSER_BASE_URL` + `/api/v1/parse` | multipart，字段 `file` |
+| server / worker | embedding | `EMBEDDING_BASE_URL` + `/embeddings` | OpenAI 兼容 |
+| server | rerank | `RERANK_BASE_URL` + `/rerank` | `{model, query, documents, top_n}` |
+| server | LLM | `LLM_BASE_URL` + `/chat/completions` 或 `/responses` | 由 `LLM_API_STYLE` 决定 |
+
+- `EMBEDDING_BASE_URL` / `RERANK_BASE_URL` 必须包含版本前缀（例如
+  `http://xinference:9997/v1`），服务端只追加具体路径。
+- 内部调用必须绕过容器代理：所有服务都注入 `NO_PROXY`（含内部服务名）。
