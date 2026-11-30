@@ -33,25 +33,52 @@ ROOT = Path(__file__).resolve().parent.parent
 
 EXPECTED_SERVICES = {"web", "server", "worker", "parser", "postgres", "minio", "nginx"}
 
+# server 仓库 internal/config applyEnv 中所有可转发变量（SERVER_PORT 因部署固定 8080 不转发）
 SERVER_ENV = {
     "DATABASE_URL",
+    "DATABASE_MAX_OPEN_CONNS",
+    "DATABASE_MAX_IDLE_CONNS",
+    "STORAGE_LOCAL_DIR",
     "S3_ENDPOINT",
     "S3_BUCKET",
     "S3_ACCESS_KEY",
     "S3_SECRET_KEY",
+    "S3_REGION",
+    "S3_USE_SSL",
+    "S3_AUTO_CREATE_BUCKET",
     "PARSER_BASE_URL",
+    "PARSER_TIMEOUT_SECONDS",
     "LLM_BASE_URL",
+    "LLM_API_STYLE",
     "LLM_API_KEY",
     "LLM_MODEL",
+    "LLM_TIMEOUT_SECONDS",
     "EMBEDDING_BASE_URL",
     "EMBEDDING_API_KEY",
     "EMBEDDING_MODEL",
     "EMBEDDING_DIM",
+    "EMBEDDING_TIMEOUT_SECONDS",
     "RERANK_BASE_URL",
     "RERANK_API_KEY",
     "RERANK_MODEL",
+    "RERANK_TIMEOUT_SECONDS",
     "JWT_SECRET",
+    "JWT_TTL_HOURS",
+    "SERVER_MODE",
+    "TASK_POLL_INTERVAL_SECONDS",
 }
+
+SERVER_SECRET_ENV = {
+    "DATABASE_URL",
+    "S3_ACCESS_KEY",
+    "S3_SECRET_KEY",
+    "JWT_SECRET",
+    "LLM_API_KEY",
+    "EMBEDDING_API_KEY",
+    "RERANK_API_KEY",
+}
+
+SERVER_CONFIG_ENV = SERVER_ENV - SERVER_SECRET_ENV
 
 PARSER_ENV = {
     "PARSER_PORT",
@@ -201,6 +228,7 @@ def check_compose(env):
     server_env = services.get("server", {}).get("environment", {})
     server_keys = set(server_env) if isinstance(server_env, dict) else set()
     expect(server_keys == SERVER_ENV, "server 环境变量集合与约定完全一致")
+    expect("LLM_API_STYLE" in server_keys, "compose server 转发 LLM_API_STYLE")
     if server_keys != SERVER_ENV:
         fail("缺失: {} / 多出: {}".format(sorted(SERVER_ENV - server_keys), sorted(server_keys - SERVER_ENV)))
 
@@ -365,6 +393,15 @@ def check_rendered_chart(default_docs, full_docs):
             expect(doc["spec"].get("revisionHistoryLimit") is not None, "{} 设置 revisionHistoryLimit".format(name))
 
     expect(len(by_kind(default_docs, "ServiceAccount")) == 1, "默认渲染包含 1 个 ServiceAccount")
+    configmaps = [doc for doc in by_kind(default_docs, "ConfigMap") if doc["metadata"]["name"].endswith("-config")]
+    expect(configmaps, "默认渲染包含应用 ConfigMap")
+    if configmaps:
+        data = configmaps[0].get("data", {})
+        expect(data.get("LLM_API_STYLE") == "chat", "渲染出的 ConfigMap 包含 LLM_API_STYLE=chat")
+        missing_config_env = sorted(SERVER_CONFIG_ENV - set(data))
+        expect(not missing_config_env, "ConfigMap 覆盖全部非敏感 server 变量")
+        if missing_config_env:
+            fail("ConfigMap 缺少: {}".format(", ".join(missing_config_env)))
     jobs = by_kind(default_docs, "Job")
     expect(len(jobs) == 1, "默认渲染包含 1 个迁移 Job")
     if jobs:
@@ -467,6 +504,8 @@ def check_helm(values):
     expect(values.get("server", {}).get("healthPath") == "/health", "server 健康检查路径为 /health")
     expect(values.get("parser", {}).get("healthPath") == "/api/v1/health", "parser 健康检查路径为 /api/v1/health")
     expect(values.get("migrations", {}).get("args") == ["-dir", "/app/migrations"], "迁移 Job 参数与 cmd/migrate 一致")
+    expect(values.get("config", {}).get("llm", {}).get("apiStyle") == "chat", "helm config.llm.apiStyle 默认 chat")
+    expect(values.get("config", {}).get("s3", {}).get("autoCreateBucket") == "true", "helm 默认 S3_AUTO_CREATE_BUCKET=true")
 
     for component in ("web", "server", "worker", "parser"):
         section_values = values.get(component, {})
@@ -498,6 +537,11 @@ def check_helm(values):
     if ingress_path.is_file():
         ingress = ingress_path.read_text(encoding="utf-8")
         expect("-parser" not in ingress, "Ingress 不暴露 parser")
+    configmap_path = templates_dir / "configmap.yaml"
+    if configmap_path.is_file():
+        configmap_text = configmap_path.read_text(encoding="utf-8")
+        expect("LLM_API_STYLE" in configmap_text, "ConfigMap 模板包含 LLM_API_STYLE")
+        expect("S3_AUTO_CREATE_BUCKET" in configmap_text, "ConfigMap 模板包含 S3_AUTO_CREATE_BUCKET")
     secret_path = templates_dir / "secret.example.yaml"
     if secret_path.is_file():
         secret_text = secret_path.read_text(encoding="utf-8")

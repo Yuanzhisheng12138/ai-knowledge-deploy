@@ -269,19 +269,45 @@ parser:
 
 # 非敏感配置，渲染进 ConfigMap，供 server / worker 使用
 config:
+  server:
+    # debug / release
+    mode: release
+  database:
+    maxOpenConns: "20"
+    maxIdleConns: "5"
+  storage:
+    # S3 未配置或关闭 S3_AUTO_CREATE_BUCKET 时的本地回退目录（已挂载 emptyDir/PVC）
+    localDir: /app/data
+  parser:
+    timeoutSeconds: "120"
   llm:
     baseUrl: ""
     model: ""
+    # 对话协议：chat（/chat/completions，默认）或 responses（/responses）
+    # Responses API 不提供 embedding，EMBEDDING_* 仍需单独配置
+    apiStyle: chat
+    timeoutSeconds: "120"
   embedding:
     baseUrl: ""
     model: ""
     # 必须与 embedding 模型输出维度一致
     dim: "1536"
+    timeoutSeconds: "30"
   rerank:
     baseUrl: ""
     model: ""
+    timeoutSeconds: "30"
   s3:
     bucket: ai-knowledge
+    region: ""
+    # 留空时由 S3_ENDPOINT 的 scheme 推断是否启用 TLS
+    useSSL: ""
+    # server 启动时幂等确保桶存在；失败只告警
+    autoCreateBucket: "true"
+  jwt:
+    ttlHours: "72"
+  task:
+    pollIntervalSeconds: "2"
 
 # 敏感配置
 # create=true 时由 chart 创建 Secret；否则引用 existingSecret（生产推荐）。

@@ -164,6 +164,10 @@ if [[ "${image_tag_lower}" == "latest" ]]; then
   warn "IMAGE_TAG=latest，生产环境建议固定为具体版本号"
 fi
 
+if [[ -n "${LLM_API_STYLE-}" ]] && ! [[ "${LLM_API_STYLE}" =~ ^(chat|responses)$ ]]; then
+  fail "LLM_API_STYLE 只支持 chat 或 responses，当前为 ${LLM_API_STYLE}"
+fi
+
 if [[ -n "${EMBEDDING_DIM-}" ]] && ! [[ "${EMBEDDING_DIM}" =~ ^[0-9]+$ ]]; then
   fail "EMBEDDING_DIM 必须是正整数，当前为 ${EMBEDDING_DIM}"
 fi

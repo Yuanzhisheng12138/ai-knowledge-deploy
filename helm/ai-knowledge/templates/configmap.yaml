@@ -12,13 +12,27 @@ data:
   # 非敏感配置：仅 server 通过 envFrom 注入。
   # parser 只读取 PARSER_ 前缀变量（PARSER_PORT / PARSER_MAX_FILE_SIZE_MB 等），
   # 见 deployment.yaml。
+  SERVER_MODE: {{ .Values.config.server.mode | quote }}
+  DATABASE_MAX_OPEN_CONNS: {{ .Values.config.database.maxOpenConns | quote }}
+  DATABASE_MAX_IDLE_CONNS: {{ .Values.config.database.maxIdleConns | quote }}
+  STORAGE_LOCAL_DIR: {{ .Values.config.storage.localDir | quote }}
   PARSER_BASE_URL: {{ include "ai-knowledge.parserBaseUrl" . | quote }}
+  PARSER_TIMEOUT_SECONDS: {{ .Values.config.parser.timeoutSeconds | quote }}
   S3_ENDPOINT: {{ include "ai-knowledge.s3Endpoint" . | quote }}
   S3_BUCKET: {{ .Values.config.s3.bucket | quote }}
+  S3_REGION: {{ .Values.config.s3.region | quote }}
+  S3_USE_SSL: {{ .Values.config.s3.useSSL | quote }}
+  S3_AUTO_CREATE_BUCKET: {{ .Values.config.s3.autoCreateBucket | quote }}
   LLM_BASE_URL: {{ .Values.config.llm.baseUrl | quote }}
   LLM_MODEL: {{ .Values.config.llm.model | quote }}
+  LLM_API_STYLE: {{ .Values.config.llm.apiStyle | quote }}
+  LLM_TIMEOUT_SECONDS: {{ .Values.config.llm.timeoutSeconds | quote }}
   EMBEDDING_BASE_URL: {{ .Values.config.embedding.baseUrl | quote }}
   EMBEDDING_MODEL: {{ .Values.config.embedding.model | quote }}
   EMBEDDING_DIM: {{ .Values.config.embedding.dim | quote }}
+  EMBEDDING_TIMEOUT_SECONDS: {{ .Values.config.embedding.timeoutSeconds | quote }}
   RERANK_BASE_URL: {{ .Values.config.rerank.baseUrl | quote }}
   RERANK_MODEL: {{ .Values.config.rerank.model | quote }}
+  RERANK_TIMEOUT_SECONDS: {{ .Values.config.rerank.timeoutSeconds | quote }}
+  JWT_TTL_HOURS: {{ .Values.config.jwt.ttlHours | quote }}
+  TASK_POLL_INTERVAL_SECONDS: {{ .Values.config.task.pollIntervalSeconds | quote }}

@@ -113,7 +113,9 @@ scripts/dev-up.sh
 
 ### 3. 创建对象存储桶
 
-compose 不会自动创建桶，首次部署需执行一次（K8s 使用 Helm 时会由 bucket-init Job 自动创建，见下文）：
+server 启动时默认会幂等确保桶存在（`S3_AUTO_CREATE_BUCKET=true`，失败只告警）。
+如果关闭了自动创建或凭据没有 CreateBucket 权限，可手动执行一次
+（K8s 使用 Helm 时另有 bucket-init Job，见下文）：
 
 ```bash
 set -a; . ./.env; set +a
@@ -147,6 +149,14 @@ scripts/db-migrate.sh --runner golang-migrate --dir ../ai-knowledge-server/migra
 docker compose restart server
 ```
 
+`LLM_API_STYLE` 选择对话协议：
+
+- `chat`（默认）：调用 `POST /chat/completions`；
+- `responses`：调用 `POST /responses`。
+
+两种协议只影响 LLM 调用层，检索/入库逻辑不变。**Responses API 不提供 embedding**，
+向量化仍需单独配置 `EMBEDDING_*`（否则文档会明确 failed）。
+
 > `EMBEDDING_DIM` 必须与 embedding 模型输出维度、数据库向量列/索引一致，默认 1536。
 
 ## 环境变量
@@ -165,11 +175,13 @@ docker compose restart server
 | `MINIO_IMAGE_TAG` | `latest` | MinIO 镜像 tag，建议固定为 RELEASE.* |
 | `MINIO_API_PORT` / `MINIO_CONSOLE_PORT` | `9000` / `9001` | 宿主机调试端口（仅 127.0.0.1） |
 | `S3_ENDPOINT` | `http://minio:9000` | server 访问对象存储的地址；支持 `http://minio:9000` 与 `minio:9000` 两种写法（无 scheme 时 server 自动推断为 TLS） |
-| `S3_BUCKET` | `ai-knowledge` | 桶名，需提前创建 |
+| `S3_BUCKET` | `ai-knowledge` | 桶名；server 默认会自动确保存在，见下 |
+| `S3_AUTO_CREATE_BUCKET` | `true` | server 启动时幂等确保桶存在（失败只告警） |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | 占位符 | 应用访问密钥 |
 | `PARSER_BASE_URL` | `http://parser:8090` | server 调用 parser 的内网地址 |
 | `JWT_SECRET` | 占位符 | 登录令牌签名密钥，**必须替换** |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | 空 | OpenAI 兼容的大模型接口 |
+| `LLM_API_STYLE` | `chat` | 对话协议：`chat`（/chat/completions）或 `responses`（/responses） |
 | `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` / `EMBEDDING_MODEL` | 空 | 向量化服务 |
 | `EMBEDDING_DIM` | `1536` | 向量维度 |
 | `RERANK_BASE_URL` / `RERANK_API_KEY` / `RERANK_MODEL` | 空 | 重排服务（可选） |
@@ -181,6 +193,12 @@ docker compose restart server
 | `BACKUP_DIR` / `BACKUP_KEEP` | `./data/backups` / `7` | 备份目录与保留份数 |
 
 > parser 的 pydantic settings 使用 `env_prefix=PARSER_`，只识别上表中的 `PARSER_*` 变量；写成 `PORT` / `MAX_UPLOAD_MB` / `ENABLE_DOCLING` 会被静默忽略。
+
+> 其余 server 运行时变量（`DATABASE_MAX_OPEN_CONNS` / `DATABASE_MAX_IDLE_CONNS`、
+> `STORAGE_LOCAL_DIR`、`S3_REGION` / `S3_USE_SSL`、`PARSER_TIMEOUT_SECONDS`、
+> `LLM_TIMEOUT_SECONDS`、`EMBEDDING_TIMEOUT_SECONDS`、`RERANK_TIMEOUT_SECONDS`、
+> `JWT_TTL_HOURS`、`SERVER_MODE`、`TASK_POLL_INTERVAL_SECONDS`）见 `.env.example`，
+> compose 与 Helm 均已转发。
 
 ## 日常运维
 
@@ -402,7 +420,9 @@ docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 
 ### MinIO 报 `NoSuchBucket`
 
-按「首次部署 → 创建对象存储桶」执行一次，或登录 MinIO Console 手动创建 `S3_BUCKET` 指定的桶。
+server 默认会在启动时尝试创建桶（`S3_AUTO_CREATE_BUCKET=true`）；失败只告警。
+请检查凭据是否有 CreateBucket 权限，或按「首次部署 → 创建对象存储桶」手动创建，
+也可登录 MinIO Console 操作。
 
 ### 端口被占用
 
@@ -462,8 +482,10 @@ docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
   `minio.auth.rootUser` / `rootPassword`，避免默认值不一致导致 403；显式覆盖时必须保持一致。
 - 桶：`buckets.init.enabled`（默认 true）会渲染 `post-install,post-upgrade` 的
   `minio/mc` Job，执行 `mc alias set` + `mc mb --ignore-existing`，失败保留 Job 供排查。
+- server 在 `S3_AUTO_CREATE_BUCKET=true`（默认）时也会启动时确保桶存在，与 Job 双保险。
 - 外部 S3（云对象存储）不会渲染桶 Job，桶由 IaC/云控制台创建。
-- compose 路径仍按「首次部署 → 3. 创建对象存储桶」手动执行一次。
+- compose 路径 server 默认也会自动建桶；仅在关闭 `S3_AUTO_CREATE_BUCKET` 或权限不足时，
+  按「首次部署 → 3. 创建对象存储桶」手动执行一次。
 - MinIO 使用 `Recreate` 策略 + RWO PVC，避免滚动升级时新旧 Pod 争抢卷。
 
 ### 1. 创建 namespace 与 Secret
