@@ -113,7 +113,7 @@ scripts/dev-up.sh
 
 ### 3. 创建对象存储桶
 
-compose 不会自动创建桶，首次部署需执行一次：
+compose 不会自动创建桶，首次部署需执行一次（K8s 使用 Helm 时会由 bucket-init Job 自动创建，见下文）：
 
 ```bash
 set -a; . ./.env; set +a
@@ -429,7 +429,7 @@ docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 - StorageClass：开启 `server.persistence` 或内置 postgres/minio 时需要；server 多副本需 RWX。
 - metrics-server：启用 HPA 时需要，且容器已设置 CPU requests。
 - 私有仓库：提前创建 pull secret（`global.imagePullSecrets`）。
-- 对象存储：**K8s 下必须配置 S3**（`minio.enabled=true` 或 `minio.external.endpoint`）；
+- 对象存储：**K8s 下必须配置 S3**（`minio.enabled=true` 自建 MinIO，或 `minio.external.endpoint` 外部 S3）；
   若确实要用本地盘，开启 `server.persistence.enabled=true` 并把 `/app/data` 挂到
   RWX PVC（server 与 worker 共用），否则 chart 渲染阶段会直接 `fail` 报错。
 
@@ -451,7 +451,20 @@ docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 - 可选 NetworkPolicy：默认拒绝 + 仅放行 Ingress→web/server、server/worker→parser、
   server/worker→postgres/minio、DNS 与 443/5432/9000 出站；支持 `extraEgress` 扩展。
 - resources 默认值与可覆盖值（parser 内存上限 2Gi）；不使用 0 requests。
-- 可选内置 PostgreSQL/MinIO（仅适合测试，生产用托管服务）。
+- 可选内置 PostgreSQL/MinIO（MinIO 使用 Recreate + RWO PVC，并由 bucket-init Job 自动建桶；
+  仅适合测试/小规模，生产建议托管服务）。
+
+### 自建 MinIO（不买云）
+
+不需要购买云对象存储，chart 支持 `minio.enabled=true` 的单副本 MinIO：
+
+- 凭据：未显式设置 `secret.data.s3AccessKey` / `s3SecretKey` 时，自动复用
+  `minio.auth.rootUser` / `rootPassword`，避免默认值不一致导致 403；显式覆盖时必须保持一致。
+- 桶：`buckets.init.enabled`（默认 true）会渲染 `post-install,post-upgrade` 的
+  `minio/mc` Job，执行 `mc alias set` + `mc mb --ignore-existing`，失败保留 Job 供排查。
+- 外部 S3（云对象存储）不会渲染桶 Job，桶由 IaC/云控制台创建。
+- compose 路径仍按「首次部署 → 3. 创建对象存储桶」手动执行一次。
+- MinIO 使用 `Recreate` 策略 + RWO PVC，避免滚动升级时新旧 Pod 争抢卷。
 
 ### 1. 创建 namespace 与 Secret
 

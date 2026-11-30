@@ -211,3 +211,29 @@ affinity:
   {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+S3 凭据：显式配置优先；自建 MinIO 时默认复用 root 账号，避免默认值不一致导致 403。
+*/}}
+{{- define "ai-knowledge.s3AccessKey" -}}
+{{- $fallback := "CHANGE_ME_S3_ACCESS_KEY" -}}
+{{- if .Values.minio.enabled -}}
+{{- $fallback = .Values.minio.auth.rootUser -}}
+{{- end -}}
+{{- default $fallback .Values.secret.data.s3AccessKey -}}
+{{- end }}
+
+{{- define "ai-knowledge.s3SecretKey" -}}
+{{- $fallback := "CHANGE_ME_S3_SECRET_KEY" -}}
+{{- if .Values.minio.enabled -}}
+{{- $fallback = .Values.minio.auth.rootPassword -}}
+{{- end -}}
+{{- default $fallback .Values.secret.data.s3SecretKey -}}
+{{- end }}
+
+{{/*
+内置 MinIO 的 root 凭据 Secret 名称
+*/}}
+{{- define "ai-knowledge.minioSecretName" -}}
+{{- .Values.minio.auth.existingSecret | default (printf "%s-minio" (include "ai-knowledge.fullname" .)) -}}
+{{- end }}

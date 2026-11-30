@@ -1,0 +1,88 @@
+{{- if and .Values.minio.enabled .Values.buckets.init.enabled }}
+{{- /*
+仅自建 MinIO 时创建桶；外部 S3 通常由 IaC/云控制台管理，不渲染此 Job。
+用两个容器分步执行（无需 shell）：
+  init: mc alias set local <endpoint> <root user> <root password>
+  main: mc mb --ignore-existing local/<bucket>
+失败由 Job backoffLimit/activeDeadlineSeconds 兜底重试。
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-bucket-init
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bucket-init
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.buckets.init.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.buckets.init.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: bucket-init
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      {{- include "ai-knowledge.podSecurityContext" . | nindent 6 }}
+      initContainers:
+        - name: alias
+          image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.buckets.init.image.repository "tag" .Values.buckets.init.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "ai-knowledge.containerSecurityContext" (dict) | nindent 10 }}
+          command: ["mc"]
+          args:
+            - alias
+            - set
+            - local
+            - {{ include "ai-knowledge.s3Endpoint" . | quote }}
+            - "$(MINIO_ROOT_USER)"
+            - "$(MINIO_ROOT_PASSWORD)"
+          env:
+            - name: MC_CONFIG_DIR
+              value: /tmp/.mc
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ai-knowledge.minioSecretName" . }}
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ai-knowledge.minioSecretName" . }}
+                  key: MINIO_ROOT_PASSWORD
+          resources:
+            {{- toYaml .Values.buckets.init.resources | nindent 12 }}
+          volumeMounts:
+            - name: mc-config
+              mountPath: /tmp/.mc
+      containers:
+        - name: create-bucket
+          image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.buckets.init.image.repository "tag" .Values.buckets.init.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "ai-knowledge.containerSecurityContext" (dict) | nindent 10 }}
+          command: ["mc"]
+          args:
+            - mb
+            - --ignore-existing
+            - "local/$(S3_BUCKET)"
+          env:
+            - name: MC_CONFIG_DIR
+              value: /tmp/.mc
+            - name: S3_BUCKET
+              value: {{ .Values.config.s3.bucket | quote }}
+          resources:
+            {{- toYaml .Values.buckets.init.resources | nindent 12 }}
+          volumeMounts:
+            - name: mc-config
+              mountPath: /tmp/.mc
+      volumes:
+        - name: mc-config
+          emptyDir: {}
+{{- end }}

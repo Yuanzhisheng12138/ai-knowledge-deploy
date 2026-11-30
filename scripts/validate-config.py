@@ -68,6 +68,7 @@ HELM_TEMPLATES = {
     "configmap.yaml",
     "secret.example.yaml",
     "migrate-job.yaml",
+    "bucket-init-job.yaml",
     "serviceaccount.yaml",
     "pdb.yaml",
     "hpa.yaml",
@@ -377,8 +378,23 @@ def check_rendered_chart(default_docs, full_docs):
         container = jobs[0]["spec"]["template"]["spec"]["containers"][0]
         expect(container.get("command") == ["/usr/local/bin/migrate"], "迁移 Job 使用 server 镜像 migrate 入口")
 
+    expect(
+        not any(doc["metadata"]["name"].endswith("-bucket-init") for doc in jobs),
+        "minio 默认关闭时不渲染桶初始化 Job",
+    )
+
     if full_docs:
-        expect(len(by_kind(full_docs, "PodDisruptionBudget")) == 4, "全开关渲染出 4 个 PDB")
+        full_jobs = by_kind(full_docs, "Job")
+        expect(len(full_jobs) == 2, "全开关渲染出 migrate + bucket-init 两个 Job")
+        bucket_jobs = [doc for doc in full_jobs if doc["metadata"]["name"].endswith("-bucket-init")]
+        expect(len(bucket_jobs) == 1, "minio.enabled=true 时渲染桶初始化 Job")
+        if bucket_jobs:
+            annotations = bucket_jobs[0]["metadata"].get("annotations", {})
+            expect(annotations.get("helm.sh/hook") == "post-install,post-upgrade", "桶 Job hook = post-install,post-upgrade")
+            expect(annotations.get("helm.sh/hook-weight") == "5", "桶 Job hook-weight = 5（晚于 migrate）")
+            containers = bucket_jobs[0]["spec"]["template"]["spec"].get("containers", [])
+            expect(any("minio/mc" in str(c.get("image", "")) for c in containers), "桶 Job 使用 minio/mc 镜像")
+            expect(len(by_kind(full_docs, "PodDisruptionBudget")) == 4, "全开关渲染出 4 个 PDB")
         expect(len(by_kind(full_docs, "HorizontalPodAutoscaler")) == 2, "全开关渲染出 2 个 HPA")
         expect(len(by_kind(full_docs, "NetworkPolicy")) == 7, "全开关渲染出 7 个 NetworkPolicy（含 migrate egress）")
         expect(len(by_kind(full_docs, "PersistentVolumeClaim")) == 2, "全开关渲染出 server + minio PVC")
@@ -394,6 +410,10 @@ def check_rendered_chart(default_docs, full_docs):
                 expect(any(item.get("name") == "registry-credentials" for item in pulls), "{} 渲染 imagePullSecrets".format(name))
         policies = {d["metadata"]["name"]: d for d in by_kind(full_docs, "NetworkPolicy")}
         expect("ai-knowledge-default-deny" in policies, "NetworkPolicy 包含 default-deny")
+        minio_deployments = [d for d in by_kind(full_docs, "Deployment") if d["metadata"]["name"].endswith("-minio")]
+        expect(len(minio_deployments) == 1, "全开关渲染出 MinIO Deployment")
+        if minio_deployments:
+            expect(minio_deployments[0]["spec"].get("strategy", {}).get("type") == "Recreate", "渲染出的 MinIO 使用 Recreate")
 
 
 def check_helm(values):
@@ -436,6 +456,10 @@ def check_helm(values):
     expect(values.get("worker", {}).get("enabled") is True, "worker 默认启用（异步文档处理）")
     expect(values.get("migrations", {}).get("enabled") is True, "migrations 默认启用")
     expect(values.get("serviceAccount", {}).get("automountServiceAccountToken") is False, "SA 默认不挂载 token")
+    expect(values.get("minio", {}).get("strategy", {}).get("type") == "Recreate", "内置 MinIO 使用 Recreate 策略")
+    expect(values.get("buckets", {}).get("init", {}).get("enabled") is True, "桶初始化 Job 默认启用")
+    expect(values.get("secret", {}).get("data", {}).get("s3AccessKey") == "", "S3 access key 默认留空以复用 MinIO 凭据")
+    expect(values.get("secret", {}).get("data", {}).get("s3SecretKey") == "", "S3 secret key 默认留空以复用 MinIO 凭据")
 
     expect(values.get("server", {}).get("port") == 8080, "server 端口 8080")
     expect(values.get("parser", {}).get("port") == 8090, "parser 端口 8090")
@@ -474,6 +498,14 @@ def check_helm(values):
     if ingress_path.is_file():
         ingress = ingress_path.read_text(encoding="utf-8")
         expect("-parser" not in ingress, "Ingress 不暴露 parser")
+    secret_path = templates_dir / "secret.example.yaml"
+    if secret_path.is_file():
+        secret_text = secret_path.read_text(encoding="utf-8")
+        expect(
+            'include "ai-knowledge.s3AccessKey"' in secret_text
+            and 'include "ai-knowledge.s3SecretKey"' in secret_text,
+            "Secret 模板使用 S3 凭据合并 helper",
+        )
 
     manifests = ROOT / "k8s" / "manifests" / "ai-knowledge.yaml"
     if manifests.is_file():
@@ -507,6 +539,26 @@ def check_helm(values):
     if full_docs is None:
         return
     check_rendered_chart(default_docs, full_docs)
+
+    def rendered_secret_data(extra_args):
+        docs = run_helm_template(
+            [
+                "--set", "minio.enabled=true",
+                "--set", "secret.create=true",
+                "--set", "secret.data.jwtSecret=test-jwt",
+            ]
+            + extra_args
+        ) or []
+        for doc in docs:
+            if doc.get("kind") == "Secret" and doc["metadata"]["name"] == "ai-knowledge-secret":
+                return doc.get("stringData", {})
+        return {}
+
+    defaults = rendered_secret_data([])
+    expect(defaults.get("S3_ACCESS_KEY") == "ai-knowledge", "自建 MinIO 时 S3 access key 默认复用 root 用户")
+    expect(defaults.get("S3_SECRET_KEY") == "CHANGE_ME_MINIO_PASSWORD", "自建 MinIO 时 S3 secret key 默认复用 root 密码")
+    overridden = rendered_secret_data(["--set", "secret.data.s3SecretKey=custom-secret"])
+    expect(overridden.get("S3_SECRET_KEY") == "custom-secret", "显式覆盖 S3 secret key 生效")
 
 
 def check_shell():

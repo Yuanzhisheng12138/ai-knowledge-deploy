@@ -136,7 +136,7 @@ spec:
 {{- end }}
 ---
 {{- if .Values.minio.enabled }}
-{{- $minioSecret := .Values.minio.auth.existingSecret | default (printf "%s-minio" (include "ai-knowledge.fullname" .)) }}
+{{- $minioSecret := include "ai-knowledge.minioSecretName" . }}
 {{- if not .Values.minio.auth.existingSecret }}
 apiVersion: v1
 kind: Secret
@@ -199,6 +199,8 @@ metadata:
     app.kubernetes.io/component: minio
 spec:
   replicas: 1
+  strategy:
+    {{- toYaml .Values.minio.strategy | nindent 4 }}
   selector:
     matchLabels:
       {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}

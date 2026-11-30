@@ -68,9 +68,25 @@ ai-knowledge 已部署到命名空间 {{ .Release.Namespace }}（chart {{ .Chart
    - PostgreSQL：外部实例（DATABASE_URL 由 Secret 提供）
 {{- end }}
 {{- if .Values.minio.enabled }}
-   - 内置 MinIO：svc/{{ include "ai-knowledge.fullname" . }}-minio（请先创建 bucket "{{ .Values.config.s3.bucket }}"）
+   - 内置 MinIO：svc/{{ include "ai-knowledge.fullname" . }}-minio（Deployment 使用 Recreate + RWO PVC）
+{{- if .Values.buckets.init.enabled }}
+     桶初始化 Job：{{ include "ai-knowledge.fullname" . }}-bucket-init
+     （post-install/post-upgrade，bucket="{{ .Values.config.s3.bucket }}"；失败会保留 Job 便于查看日志）
+{{- else }}
+     buckets.init.enabled=false，请手动创建 bucket "{{ .Values.config.s3.bucket }}"。
+{{- end }}
+     自建 MinIO 时 S3_ACCESS_KEY / S3_SECRET_KEY 必须与 MINIO_ROOT_USER / MINIO_ROOT_PASSWORD 一致；
+     未显式设置 secret.data.s3AccessKey/s3SecretKey 时 chart 已默认复用 root 账号。
+{{- if .Values.secret.create }}
+{{- if or (and .Values.secret.data.s3AccessKey (ne .Values.secret.data.s3AccessKey .Values.minio.auth.rootUser)) (and .Values.secret.data.s3SecretKey (ne .Values.secret.data.s3SecretKey .Values.minio.auth.rootPassword)) }}
+     警告：当前 values 中显式设置的 S3 凭据与 minio.auth 不一致，server 将鉴权失败。
+{{- end }}
+{{- else }}
+     注意：existingSecret 中的 S3_ACCESS_KEY / S3_SECRET_KEY 需与 MinIO root 账号一致。
+{{- end }}
 {{- else }}
    - 对象存储：外部 S3 兼容服务（{{ .Values.minio.external.endpoint }}）
+     外部 S3 不渲染桶初始化 Job，请确保桶已由 IaC/控制台创建。
 {{- end }}
 
 6. 常见失败

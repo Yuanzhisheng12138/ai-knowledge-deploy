@@ -292,8 +292,10 @@ secret:
     # 留空时：postgresql.enabled=true 会自动拼出集群内连接串，否则使用外部占位串
     databaseUrl: ""
     jwtSecret: "CHANGE_ME_JWT_SECRET"
-    s3AccessKey: "CHANGE_ME_S3_ACCESS_KEY"
-    s3SecretKey: "CHANGE_ME_S3_SECRET_KEY"
+    # 留空时：minio.enabled=true 自动复用 minio.auth.rootUser/rootPassword；
+    # 否则使用 CHANGE_ME 占位符。显式覆盖时必须与自建 MinIO 的 root 账号一致。
+    s3AccessKey: ""
+    s3SecretKey: ""
     llmApiKey: ""
     embeddingApiKey: ""
     rerankApiKey: ""
@@ -326,6 +328,9 @@ minio:
   image:
     repository: minio/minio
     tag: latest
+  # RWO PVC 不能被新旧 Pod 同时挂载，滚动更新会卡死，因此使用 Recreate
+  strategy:
+    type: Recreate
   service:
     apiPort: 9000
     consolePort: 9001
@@ -339,6 +344,24 @@ minio:
   external:
     endpoint: "https://minio.example.internal"
   resources: {}
+
+# 自建 MinIO 时自动创建桶（post-install/post-upgrade hook）。
+# 仅在 minio.enabled=true 时渲染；外部 S3 由 IaC/云控制台建桶，不渲染该 Job。
+buckets:
+  init:
+    enabled: true
+    image:
+      repository: minio/mc
+      tag: latest
+    backoffLimit: 10
+    activeDeadlineSeconds: 300
+    resources:
+      requests:
+        cpu: 20m
+        memory: 32Mi
+      limits:
+        cpu: 100m
+        memory: 128Mi
 
 # 网关：K8s 下由 Ingress Controller 承担（compose 中由 nginx 容器承担）。
 ingress:

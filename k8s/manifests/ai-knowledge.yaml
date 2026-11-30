@@ -9,7 +9,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-default-deny
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -30,7 +30,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-ingress-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -60,7 +60,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-ingress-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -90,7 +90,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-server-to-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -124,7 +124,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-server-to-data
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -163,7 +163,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-server-egress
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -233,7 +233,7 @@ kind: NetworkPolicy
 metadata:
   name: ai-knowledge-allow-migrate-egress
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -273,7 +273,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -294,7 +294,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -315,7 +315,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-worker
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -336,7 +336,7 @@ kind: PodDisruptionBudget
 metadata:
   name: ai-knowledge-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -357,7 +357,7 @@ kind: ServiceAccount
 metadata:
   name: ai-knowledge
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -372,7 +372,7 @@ kind: ConfigMap
 metadata:
   name: ai-knowledge-config
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -399,7 +399,7 @@ kind: Service
 metadata:
   name: ai-knowledge-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -424,7 +424,7 @@ kind: Service
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -449,7 +449,7 @@ kind: Service
 metadata:
   name: ai-knowledge-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -475,7 +475,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-web
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -497,7 +497,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c05a958f0df99ea6a7f20cd6727e244528790988688dc59dd45fb362fdb67b61
+        checksum/config: e4f0cf7518608b07cd93cd7d9e02e910bc63289b3bb520e705f4420e71b131e8
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -600,7 +600,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -621,7 +621,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c05a958f0df99ea6a7f20cd6727e244528790988688dc59dd45fb362fdb67b61
+        checksum/config: e4f0cf7518608b07cd93cd7d9e02e910bc63289b3bb520e705f4420e71b131e8
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -714,7 +714,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-worker
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -735,7 +735,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c05a958f0df99ea6a7f20cd6727e244528790988688dc59dd45fb362fdb67b61
+        checksum/config: e4f0cf7518608b07cd93cd7d9e02e910bc63289b3bb520e705f4420e71b131e8
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -815,7 +815,7 @@ kind: Deployment
 metadata:
   name: ai-knowledge-parser
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -837,7 +837,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: c05a958f0df99ea6a7f20cd6727e244528790988688dc59dd45fb362fdb67b61
+        checksum/config: e4f0cf7518608b07cd93cd7d9e02e910bc63289b3bb520e705f4420e71b131e8
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -941,7 +941,7 @@ kind: HorizontalPodAutoscaler
 metadata:
   name: ai-knowledge-server
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -969,7 +969,7 @@ kind: HorizontalPodAutoscaler
 metadata:
   name: ai-knowledge-worker
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -997,7 +997,7 @@ kind: Ingress
 metadata:
   name: ai-knowledge
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
@@ -1040,7 +1040,7 @@ kind: Job
 metadata:
   name: ai-knowledge-migrate
   labels:
-    helm.sh/chart: ai-knowledge-0.2.0
+    helm.sh/chart: ai-knowledge-0.2.1
     app.kubernetes.io/name: ai-knowledge
     app.kubernetes.io/instance: ai-knowledge
     app.kubernetes.io/version: "0.1.0"
