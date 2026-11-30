@@ -1,0 +1,165 @@
+# =============================================================================
+# ai-knowledge Helm values
+#
+# 默认配置假设：
+#   - 生产环境使用外部（托管）PostgreSQL 与对象存储：postgresql.enabled=false、
+#     minio.enabled=false，通过 secret 提供 DATABASE_URL / S3_* 凭据。
+#   - 三个应用镜像由各自仓库构建并推送，这里只引用 ai-knowledge-web/server/parser。
+#
+# 提示：所有 CHANGE_ME 占位符在真实部署前必须替换，建议用 --set 或外部 secret
+#      注入，不要把真实密钥写进 values.yaml。
+# =============================================================================
+
+global:
+  # 镜像仓库前缀，例如 registry.example.com/ai（不要以 / 结尾）
+  imageRegistry: ""
+  imagePullPolicy: IfNotPresent
+
+image:
+  # 默认镜像 tag；各组件可用自己的 image.tag 覆盖。
+  # 生产环境请固定为具体版本，不要使用 latest。
+  tag: latest
+
+nameOverride: ""
+fullnameOverride: ""
+
+web:
+  enabled: true
+  image:
+    repository: ai-knowledge-web
+    tag: ""
+  replicaCount: 2
+  port: 80
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+server:
+  enabled: true
+  image:
+    repository: ai-knowledge-server
+    tag: ""
+  replicaCount: 2
+  port: 8080
+  # 健康检查路径固定为 /api/v1/health（与 docker compose 保持一致）
+  healthPath: /api/v1/health
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+parser:
+  enabled: true
+  image:
+    repository: ai-knowledge-parser
+    tag: ""
+  replicaCount: 1
+  port: 8090
+  healthPath: /health
+  env:
+    MAX_UPLOAD_MB: "100"
+    ENABLE_DOCLING: "false"
+  # 解析临时目录（emptyDir），容器重启后清空
+  tmpSizeLimit: 5Gi
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# 非敏感配置，渲染进 ConfigMap，供 server 使用
+config:
+  llm:
+    baseUrl: ""
+    model: ""
+  embedding:
+    baseUrl: ""
+    model: ""
+    # 必须与 embedding 模型输出维度一致
+    dim: "1536"
+  rerank:
+    baseUrl: ""
+    model: ""
+  s3:
+    bucket: ai-knowledge
+
+# 敏感配置
+# create=true 时由 chart 创建 Secret；否则引用 existingSecret（生产推荐）。
+# 若两者都未配置，Deployment 会引用 <release>-ai-knowledge-secret，需要你手动创建。
+secret:
+  create: false
+  existingSecret: ""
+  data:
+    # 留空时：postgresql.enabled=true 会自动拼出集群内连接串，否则使用外部占位串
+    databaseUrl: ""
+    jwtSecret: "CHANGE_ME_JWT_SECRET"
+    s3AccessKey: "CHANGE_ME_S3_ACCESS_KEY"
+    s3SecretKey: "CHANGE_ME_S3_SECRET_KEY"
+    llmApiKey: ""
+    embeddingApiKey: ""
+    rerankApiKey: ""
+
+# -----------------------------------------------------------------------------
+# 可选依赖：PostgreSQL 16 + pgvector
+# 生产环境建议使用托管数据库，保持 enabled=false，并通过 secret 提供 DATABASE_URL。
+# 开启后会部署单副本 StatefulSet（仅适合测试/小规模场景）。
+# -----------------------------------------------------------------------------
+postgresql:
+  enabled: false
+  image:
+    repository: pgvector/pgvector
+    tag: pg16
+  service:
+    port: 5432
+  auth:
+    username: ai_knowledge
+    database: ai_knowledge
+    password: "CHANGE_ME_POSTGRES_PASSWORD"
+    # 已存在包含 POSTGRES_PASSWORD 的 Secret 名称
+    existingSecret: ""
+  persistence:
+    size: 20Gi
+    storageClass: ""
+  resources: {}
+
+# -----------------------------------------------------------------------------
+# 可选依赖：MinIO
+# enabled=false 时使用 minio.external.endpoint 作为 S3 地址。
+# 生产环境建议使用云对象存储（S3/OSS/COS 等），保持 enabled=false。
+# -----------------------------------------------------------------------------
+minio:
+  enabled: false
+  image:
+    repository: minio/minio
+    tag: latest
+  service:
+    apiPort: 9000
+    consolePort: 9001
+  auth:
+    rootUser: ai-knowledge
+    rootPassword: "CHANGE_ME_MINIO_PASSWORD"
+    # 已存在包含 MINIO_ROOT_USER / MINIO_ROOT_PASSWORD 的 Secret 名称
+    existingSecret: ""
+  persistence:
+    size: 20Gi
+    storageClass: ""
+  external:
+    endpoint: "https://minio.example.internal"
+  resources: {}
+
+# 网关：K8s 下由 Ingress Controller 承担（compose 中由 nginx 容器承担）。
+# 默认关闭，按集群实际情况开启。
+ingress:
+  enabled: false
+  className: "nginx"
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    # SSE 流式输出：禁用缓冲并加长读超时
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  host: ai-knowledge.example.com
+  # 例如：
+  #   - secretName: ai-knowledge-tls
+  #     hosts:
+  #       - ai-knowledge.example.com
+  tls: []

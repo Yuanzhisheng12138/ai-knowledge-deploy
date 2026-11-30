@@ -1,0 +1,97 @@
+{{/*
+基础名称与标签
+*/}}
+{{- define "ai-knowledge.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{- define "ai-knowledge.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "ai-knowledge.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{- define "ai-knowledge.labels" -}}
+helm.sh/chart: {{ include "ai-knowledge.chart" . }}
+{{ include "ai-knowledge.selectorLabels" . }}
+{{- if .Chart.AppVersion }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- end }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{- define "ai-knowledge.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "ai-knowledge.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{/*
+镜像地址：支持 global.imageRegistry 前缀与组件级 tag 覆盖
+用法：include "ai-knowledge.image" (dict "root" . "repository" .Values.web.image.repository "tag" .Values.web.image.tag)
+*/}}
+{{- define "ai-knowledge.image" -}}
+{{- $tag := .tag | default .root.Values.image.tag | default .root.Chart.AppVersion -}}
+{{- if .root.Values.global.imageRegistry -}}
+{{- printf "%s/%s:%s" (trimSuffix "/" .root.Values.global.imageRegistry) .repository $tag -}}
+{{- else -}}
+{{- printf "%s:%s" .repository $tag -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+应用使用的 Secret 名称：
+  - secret.existingSecret 优先
+  - 否则使用 <fullname>-secret（由 chart 创建或由运维手动创建）
+*/}}
+{{- define "ai-knowledge.secretName" -}}
+{{- if .Values.secret.existingSecret -}}
+{{- .Values.secret.existingSecret -}}
+{{- else -}}
+{{- printf "%s-secret" (include "ai-knowledge.fullname" .) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+DATABASE_URL：
+  - 显式配置优先
+  - 启用内置 postgresql 时拼出集群内连接串
+  - 否则给出外部占位串（部署前必须替换）
+*/}}
+{{- define "ai-knowledge.databaseUrl" -}}
+{{- if .Values.secret.data.databaseUrl -}}
+{{- .Values.secret.data.databaseUrl -}}
+{{- else if .Values.postgresql.enabled -}}
+{{- printf "postgres://%s:%s@%s-postgresql:%v/%s?sslmode=disable" .Values.postgresql.auth.username .Values.postgresql.auth.password (include "ai-knowledge.fullname" .) .Values.postgresql.service.port .Values.postgresql.auth.database -}}
+{{- else -}}
+{{- printf "postgres://%s:%s@postgres.example.internal:5432/%s?sslmode=disable" .Values.postgresql.auth.username .Values.postgresql.auth.password .Values.postgresql.auth.database -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+S3 端点：内置 MinIO 时指向集群内 Service，否则使用外部地址
+*/}}
+{{- define "ai-knowledge.s3Endpoint" -}}
+{{- if .Values.minio.enabled -}}
+{{- printf "http://%s-minio:%v" (include "ai-knowledge.fullname" .) .Values.minio.service.apiPort -}}
+{{- else -}}
+{{- .Values.minio.external.endpoint -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+parser 内网地址：只供 server 调用，不通过 Ingress 暴露
+*/}}
+{{- define "ai-knowledge.parserBaseUrl" -}}
+{{- printf "http://%s-parser:%v" (include "ai-knowledge.fullname" .) .Values.parser.port -}}
+{{- end }}

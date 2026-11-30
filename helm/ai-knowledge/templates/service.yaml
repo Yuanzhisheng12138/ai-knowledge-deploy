@@ -1,0 +1,60 @@
+{{- if .Values.web.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-web
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "ai-knowledge.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+  ports:
+    - name: http
+      port: {{ .Values.web.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
+---
+{{- if .Values.server.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-server
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "ai-knowledge.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: {{ .Values.server.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}
+---
+{{- if .Values.parser.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-parser
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: parser
+spec:
+  # 仅集群内可访问：parser 只允许 server 调用，不通过 Ingress 暴露
+  type: ClusterIP
+  selector:
+    {{- include "ai-knowledge.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: parser
+  ports:
+    - name: http
+      port: {{ .Values.parser.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

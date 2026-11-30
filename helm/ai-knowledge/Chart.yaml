@@ -1,0 +1,16 @@
+apiVersion: v2
+name: ai-knowledge
+description: AI 知识库平台（web / server / parser，可选 PostgreSQL + pgvector 与 MinIO）的 Kubernetes 部署 chart
+type: application
+# chart 版本：变更模板/默认值时递增
+version: 0.1.0
+# 应用版本：默认作为镜像 tag 的兜底值
+appVersion: "0.1.0"
+kubeVersion: ">=1.24.0-0"
+keywords:
+  - ai
+  - knowledge-base
+  - rag
+home: https://github.com/Yuanzhisheng12138/ai-knowledge-deploy
+maintainers:
+  - name: ai-knowledge

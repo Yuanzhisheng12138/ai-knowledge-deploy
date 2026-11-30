@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""部署仓库配置自检。
+
+在没有 Docker 的环境（例如本机 macOS、CI 的静态检查阶段）也能验证：
+  - docker-compose / CI / Helm values 等 YAML 能被解析且没有重复键
+  - compose 中引用的所有 ${VAR} 都在 .env.example 中声明
+  - server / parser 的环境变量与约定一致
+  - 服务依赖、健康检查、端口映射、命名卷、网络自洽
+  - nginx 配置包含 SPA 回退、SSE、上传大小、gzip 等关键项
+  - Helm chart 结构完整、默认关闭内置依赖
+  - shell 脚本有 shebang、set -euo pipefail 与可执行权限
+
+用法:
+    python3 scripts/validate-config.py
+
+仅依赖 PyYAML:  python3 -m pip install pyyaml
+"""
+
+import os
+import re
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover - 环境问题
+    sys.exit("缺少 PyYAML，请先安装: python3 -m pip install pyyaml")
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+EXPECTED_SERVICES = {"web", "server", "parser", "postgres", "minio", "nginx"}
+
+SERVER_ENV = {
+    "DATABASE_URL",
+    "S3_ENDPOINT",
+    "S3_BUCKET",
+    "S3_ACCESS_KEY",
+    "S3_SECRET_KEY",
+    "PARSER_BASE_URL",
+    "LLM_BASE_URL",
+    "LLM_API_KEY",
+    "LLM_MODEL",
+    "EMBEDDING_BASE_URL",
+    "EMBEDDING_API_KEY",
+    "EMBEDDING_MODEL",
+    "EMBEDDING_DIM",
+    "RERANK_BASE_URL",
+    "RERANK_API_KEY",
+    "RERANK_MODEL",
+    "JWT_SECRET",
+}
+
+PARSER_ENV = {"PORT", "MAX_UPLOAD_MB", "ENABLE_DOCLING"}
+
+HELM_TEMPLATES = {
+    "deployment.yaml",
+    "service.yaml",
+    "ingress.yaml",
+    "configmap.yaml",
+    "secret.example.yaml",
+    "_helpers.tpl",
+    "NOTES.txt",
+}
+
+SHELL_SCRIPTS = [
+    "dev-up.sh",
+    "dev-down.sh",
+    "db-migrate.sh",
+    "backup-db.sh",
+    "check-env.sh",
+]
+
+errors = []
+checks = 0
+
+
+def ok(message):
+    global checks
+    checks += 1
+    print("  [ OK ] {}".format(message))
+
+
+def fail(message):
+    global checks
+    checks += 1
+    errors.append(message)
+    print("  [FAIL] {}".format(message))
+
+
+def expect(condition, message):
+    if condition:
+        ok(message)
+    else:
+        fail(message)
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    """在解析阶段拒绝重复键，避免 compose / values 中后值静默覆盖前值。"""
+
+    def construct_mapping(self, node, deep=False):
+        # 先展开 YAML 合并键（<<），再做重复键检测
+        self.flatten_mapping(node)
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    "found duplicate key {!r}".format(key),
+                    key_node.start_mark,
+                )
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+def load_yaml(path):
+    with path.open(encoding="utf-8") as handle:
+        return yaml.load(handle, Loader=UniqueKeyLoader)
+
+
+def load_env(path):
+    values = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def section(title):
+    print()
+    print("== {} ==".format(title))
+
+
+def check_compose(env):
+    section("docker-compose.yml")
+    path = ROOT / "docker-compose.yml"
+    if not path.is_file():
+        fail("缺少 docker-compose.yml")
+        return
+
+    try:
+        compose = load_yaml(path)
+    except yaml.YAMLError as exc:
+        fail("docker-compose.yml 解析失败: {}".format(exc))
+        return
+
+    expect(isinstance(compose, dict), "顶层是映射")
+
+    services = compose.get("services", {})
+    names = set(services)
+    expect(names == EXPECTED_SERVICES, "服务集合为 {}".format(sorted(EXPECTED_SERVICES)))
+    if names != EXPECTED_SERVICES:
+        fail("实际服务: {}".format(sorted(names)))
+
+    raw = path.read_text(encoding="utf-8")
+
+    referenced = set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)", raw))
+    undeclared = sorted(name for name in referenced if name not in env)
+    expect(not undeclared, "compose 引用的变量均在 .env.example 中声明")
+    if undeclared:
+        fail("未在 .env.example 声明: {}".format(", ".join(undeclared)))
+
+    expect("build:" not in raw, "主 compose 不包含 build（镜像由应用仓库构建）")
+    for name in ("web", "server", "parser"):
+        image = services.get(name, {}).get("image", "")
+        expect("${IMAGE_TAG:-latest}" in image, "{} 镜像使用 IMAGE_TAG 变量".format(name))
+        expect(image.startswith("ai-knowledge-{}".format(name)), "{} 镜像名为约定值".format(name))
+
+    postgres_image = services.get("postgres", {}).get("image")
+    expect(postgres_image == "pgvector/pgvector:pg16", "postgres 使用 pgvector/pgvector:pg16")
+    expect("minio/minio" in services.get("minio", {}).get("image", ""), "minio 镜像来源正确")
+    expect(services.get("nginx", {}).get("image", "").startswith("nginx:"), "nginx 镜像来源正确")
+
+    server_env = services.get("server", {}).get("environment", {})
+    server_keys = set(server_env) if isinstance(server_env, dict) else set()
+    expect(server_keys == SERVER_ENV, "server 环境变量集合与约定完全一致")
+    if server_keys != SERVER_ENV:
+        fail("缺失: {} / 多出: {}".format(sorted(SERVER_ENV - server_keys), sorted(server_keys - SERVER_ENV)))
+
+    parser_env = services.get("parser", {}).get("environment", {})
+    parser_keys = set(parser_env) if isinstance(parser_env, dict) else set()
+    expect(PARSER_ENV.issubset(parser_keys), "parser 声明了 PORT / MAX_UPLOAD_MB / ENABLE_DOCLING")
+
+    expect(any("docdata" in str(m) for m in services.get("parser", {}).get("volumes", [])), "parser 挂载 docdata")
+
+    # 依赖顺序
+    depends = {}
+    for name, service in services.items():
+        entries = service.get("depends_on") or {}
+        if not isinstance(entries, dict):
+            continue
+        depends[name] = entries
+        for target, options in entries.items():
+            expect(target in services, "{} depends_on 的目标 {} 存在".format(name, target))
+            condition = (options or {}).get("condition")
+            expect(
+                condition in {"service_started", "service_healthy", "service_completed_successfully"},
+                "{} -> {} 的 condition 合法".format(name, target),
+            )
+
+    server_dep = depends.get("server", {})
+    for target in ("postgres", "minio", "parser"):
+        expect(server_dep.get(target, {}).get("condition") == "service_healthy", "server 等待 {} 健康".format(target))
+
+    nginx_dep = depends.get("nginx", {})
+    for target in ("web", "server"):
+        expect(nginx_dep.get(target, {}).get("condition") == "service_healthy", "nginx 等待 {} 健康".format(target))
+
+    # 健康检查
+    expected_probe = {
+        "web": "http://127.0.0.1:80",
+        "server": "/api/v1/health",
+        "parser": "/health",
+        "postgres": "pg_isready",
+        "minio": "/minio/health/live",
+        "nginx": "/healthz",
+    }
+    for name, fragment in expected_probe.items():
+        healthcheck = services.get(name, {}).get("healthcheck")
+        expect(isinstance(healthcheck, dict) and bool(healthcheck.get("test")), "{} 配置了健康检查".format(name))
+        if isinstance(healthcheck, dict):
+            expect(fragment in yaml.safe_dump(healthcheck), "{} 健康检查包含 {}".format(name, fragment))
+
+    expect(services.get("server", {}).get("ports") is None, "server 端口不直接暴露到宿主机")
+    expect(services.get("parser", {}).get("ports") is None, "parser 端口不直接暴露到宿主机")
+
+    nginx_ports = [str(item) for item in services.get("nginx", {}).get("ports", [])]
+    expect(any("${GATEWAY_PORT:-8080}:80" == item for item in nginx_ports), "nginx 映射 GATEWAY_PORT -> 80")
+
+    volumes = compose.get("volumes") or {}
+    expect({"pgdata", "miniodata", "docdata"}.issubset(set(volumes)), "命名卷 pgdata / miniodata / docdata 齐全")
+
+    networks = compose.get("networks") or {}
+    network = networks.get("ai-knowledge") or next(iter(networks.values()), {})
+    expect(network.get("driver") == "bridge", "使用自定义 bridge 网络")
+    expect(network.get("name") == "ai-knowledge", "网络名固定为 ai-knowledge")
+
+
+def check_nginx():
+    section("nginx 网关配置")
+    main_conf = ROOT / "nginx" / "nginx.conf"
+    site_conf = ROOT / "nginx" / "conf.d" / "default.conf"
+    expect(main_conf.is_file(), "存在 nginx/nginx.conf")
+    expect(site_conf.is_file(), "存在 nginx/conf.d/default.conf")
+    if not (main_conf.is_file() and site_conf.is_file()):
+        return
+
+    main = main_conf.read_text(encoding="utf-8")
+    site = site_conf.read_text(encoding="utf-8")
+
+    expect("client_max_body_size 100m;" in main, "上传上限 100m")
+    expect(re.search(r"gzip\s+on;", main) is not None, "启用 gzip")
+    expect("include /etc/nginx/conf.d/*.conf;" in main, "加载 conf.d 站点配置")
+
+    expect("server web:80;" in site, "upstream web 指向 80")
+    expect("server server:8080;" in site, "upstream server 指向 8080")
+    expect("location /api/" in site, "/api/ 反向代理 server")
+    expect(re.search(r"proxy_buffering\s+off;", site) is not None, "SSE: proxy_buffering off")
+    expect("X-Accel-Buffering no" in site, "SSE: X-Accel-Buffering no")
+    expect("proxy_read_timeout 3600s;" in site, "SSE: proxy_read_timeout 加长")
+    expect("Cache-Control" in site and "no-cache" in site, "SSE: Cache-Control no-cache")
+    expect("error_page 404 = @spa_fallback" in site, "SPA history 回退")
+    expect("location /parse" in site and "return 404" in site, "/parse 不对外暴露")
+    expect("proxy_pass http://ai_knowledge_server;" in site, "/api/ 流量进入 server upstream")
+
+
+def check_helm(values):
+    section("Helm chart")
+    chart_dir = ROOT / "helm" / "ai-knowledge"
+    expect((chart_dir / "Chart.yaml").is_file(), "存在 Chart.yaml")
+    expect((chart_dir / "values.yaml").is_file(), "存在 values.yaml")
+
+    templates_dir = chart_dir / "templates"
+    present = {item.name for item in templates_dir.iterdir()} if templates_dir.is_dir() else set()
+    missing = sorted(HELM_TEMPLATES - present)
+    expect(not missing, "templates 目录包含约定的文件")
+    if missing:
+        fail("缺少模板: {}".format(", ".join(missing)))
+
+    try:
+        chart = load_yaml(chart_dir / "Chart.yaml")
+        expect(chart.get("name") == "ai-knowledge", "Chart 名称为 ai-knowledge")
+        expect(chart.get("apiVersion") == "v2", "Chart apiVersion 为 v2")
+    except yaml.YAMLError as exc:
+        fail("Chart.yaml 解析失败: {}".format(exc))
+
+    expect(values is not None, "values.yaml 可解析")
+    if values is None:
+        return
+
+    for key in ("web", "server", "parser", "postgresql", "minio", "ingress", "secret", "config"):
+        expect(key in values, "values 包含 {} 配置".format(key))
+
+    expect(values.get("postgresql", {}).get("enabled") is False, "postgresql 默认不内置（生产用托管）")
+    expect(values.get("minio", {}).get("enabled") is False, "minio 默认不内置（生产用托管）")
+    expect(values.get("ingress", {}).get("enabled") is False, "ingress 默认关闭")
+    expect(values.get("secret", {}).get("create") is False, "secret 默认不创建（避免占位符入库）")
+
+    expect(values.get("server", {}).get("port") == 8080, "server 端口 8080")
+    expect(values.get("parser", {}).get("port") == 8090, "parser 端口 8090")
+    expect(values.get("web", {}).get("port") == 80, "web 容器端口 80")
+    expect(values.get("server", {}).get("healthPath") == "/api/v1/health", "server 健康检查路径一致")
+    expect(values.get("parser", {}).get("healthPath") == "/health", "parser 健康检查路径一致")
+
+    deployment_path = templates_dir / "deployment.yaml"
+    ingress_path = templates_dir / "ingress.yaml"
+    if deployment_path.is_file():
+        deployment = deployment_path.read_text(encoding="utf-8")
+        for component in ("web", "server", "parser"):
+            expect(
+                "app.kubernetes.io/component: {}".format(component) in deployment,
+                "deployment 覆盖 {} 组件".format(component),
+            )
+    if ingress_path.is_file():
+        ingress = ingress_path.read_text(encoding="utf-8")
+        expect("-parser" not in ingress, "Ingress 不暴露 parser")
+
+
+def check_shell():
+    section("Shell 脚本")
+    scripts_dir = ROOT / "scripts"
+    for name in SHELL_SCRIPTS:
+        path = scripts_dir / name
+        if not path.is_file():
+            fail("缺少 scripts/{}".format(name))
+            continue
+        text = path.read_text(encoding="utf-8")
+        expect(text.startswith("#!/usr/bin/env bash"), "{} 使用 bash shebang".format(name))
+        expect("set -euo pipefail" in text, "{} 设置 set -euo pipefail".format(name))
+        expect(os.access(path, os.X_OK), "{} 具有可执行权限".format(name))
+
+    validator = scripts_dir / "validate-config.py"
+    expect(validator.is_file(), "存在 scripts/validate-config.py")
+
+    backup = (scripts_dir / "backup-db.sh").read_text(encoding="utf-8")
+    expect("pg_dump" in backup, "backup-db.sh 使用 pg_dump")
+    expect("--keep" in backup, "backup-db.sh 支持保留份数")
+
+    migrate = (scripts_dir / "db-migrate.sh").read_text(encoding="utf-8")
+    expect("migrate/migrate" in migrate, "db-migrate.sh 使用 golang-migrate")
+
+    dev_up = (scripts_dir / "dev-up.sh").read_text(encoding="utf-8")
+    expect("docker info" in dev_up, "dev-up.sh 检查 Docker daemon")
+    expect("healthy" in dev_up, "dev-up.sh 等待健康检查")
+
+
+def check_repo_files():
+    section("仓库基础文件")
+    required = [
+        ".env.example",
+        ".gitignore",
+        "README.md",
+        "docs/api-contract.md",
+        ".github/workflows/ci.yml",
+        "postgres/init/01-extensions.sql",
+    ]
+    for relative in required:
+        expect((ROOT / relative).is_file(), "存在 {}".format(relative))
+
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    stripped = {line.strip() for line in gitignore}
+    expect(".env" in stripped, ".gitignore 忽略 .env")
+    expect("data/" in stripped or "/data/" in stripped, ".gitignore 忽略 data/")
+
+    try:
+        ci = load_yaml(ROOT / ".github" / "workflows" / "ci.yml")
+        expect(isinstance(ci, dict), "CI YAML 可解析")
+        # PyYAML 1.1 会把裸 on 解析成布尔值 True
+        expect(any(key in ci for key in ("on", True)), "CI 定义了触发条件")
+        expect("jobs" in ci and "validate" in ci["jobs"], "CI 包含 validate job")
+        expect("helm" in ci.get("jobs", {}), "CI 包含 helm job")
+    except yaml.YAMLError as exc:
+        fail("CI YAML 解析失败: {}".format(exc))
+
+
+def check_credentials(env):
+    section("密钥占位符")
+    secret_keys = ["POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD", "S3_SECRET_KEY", "JWT_SECRET"]
+    for key in secret_keys:
+        value = env.get(key, "")
+        expect(
+            any(marker in value for marker in ("CHANGE_ME", "change-me", "changeme")),
+            ".env.example 中 {} 使用占位符（不含真实密钥）".format(key),
+        )
+
+    expect(env.get("DATABASE_URL", "").startswith("postgres://"), "DATABASE_URL 使用 postgres:// 协议")
+
+    for key in ("LLM_API_KEY", "EMBEDDING_API_KEY", "RERANK_API_KEY"):
+        expect(key in env and env.get(key) == "", ".env.example 中 {} 留空示例".format(key))
+
+
+def main():
+    env_path = ROOT / ".env.example"
+    if not env_path.is_file():
+        print("缺少 .env.example")
+        return 1
+    env = load_env(env_path)
+
+    section(".env.example")
+    expect(bool(env), ".env.example 至少声明一个变量")
+    for key in ("IMAGE_TAG", "DATABASE_URL", "JWT_SECRET", "PARSER_BASE_URL", "EMBEDDING_DIM"):
+        expect(key in env, ".env.example 声明 {}".format(key))
+
+    check_credentials(env)
+    check_compose(env)
+    check_nginx()
+
+    try:
+        values = load_yaml(ROOT / "helm" / "ai-knowledge" / "values.yaml")
+    except (yaml.YAMLError, OSError) as exc:
+        fail("helm values.yaml 解析失败: {}".format(exc))
+        values = None
+    check_helm(values)
+    check_shell()
+    check_repo_files()
+
+    print()
+    if errors:
+        print("校验失败: {} 项错误 / 共 {} 项检查".format(len(errors), checks))
+        for item in errors:
+            print("  - {}".format(item))
+        return 1
+
+    print("全部通过: {} 项检查".format(checks))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

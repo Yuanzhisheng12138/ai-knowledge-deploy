@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-config
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+data:
+  # 非敏感配置：仅 server 通过 envFrom 注入。
+  # parser 只读取 PORT / MAX_UPLOAD_MB / ENABLE_DOCLING，见 deployment.yaml。
+  PARSER_BASE_URL: {{ include "ai-knowledge.parserBaseUrl" . | quote }}
+  S3_ENDPOINT: {{ include "ai-knowledge.s3Endpoint" . | quote }}
+  S3_BUCKET: {{ .Values.config.s3.bucket | quote }}
+  LLM_BASE_URL: {{ .Values.config.llm.baseUrl | quote }}
+  LLM_MODEL: {{ .Values.config.llm.model | quote }}
+  EMBEDDING_BASE_URL: {{ .Values.config.embedding.baseUrl | quote }}
+  EMBEDDING_MODEL: {{ .Values.config.embedding.model | quote }}
+  EMBEDDING_DIM: {{ .Values.config.embedding.dim | quote }}
+  RERANK_BASE_URL: {{ .Values.config.rerank.baseUrl | quote }}
+  RERANK_MODEL: {{ .Values.config.rerank.model | quote }}

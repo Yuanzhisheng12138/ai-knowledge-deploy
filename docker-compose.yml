@@ -1,0 +1,207 @@
+# =============================================================================
+# ai-knowledge 单机部署编排
+#
+# 镜像说明：web / server / parser 三个镜像由各自的代码仓库构建并推送，
+# 本文件只通过 IMAGE_TAG 引用固定版本，不在这里 build。
+# 本地联调可叠加 docker-compose.build.yml（需要三个仓库位于同级目录）。
+#
+# 启动：scripts/dev-up.sh
+# 停止：scripts/dev-down.sh
+# =============================================================================
+name: ai-knowledge
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-healthcheck-defaults: &healthcheck-defaults
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+services:
+  # ---------------------------------------------------------------------------
+  # web：Vue 构建产物 + Nginx 静态服务，容器内监听 80
+  # ---------------------------------------------------------------------------
+  web:
+    image: ai-knowledge-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    healthcheck:
+      <<: *healthcheck-defaults
+      # nginx:alpine 自带 busybox wget；若 web 镜像改为 distroless，请改用镜像内的探针
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # ---------------------------------------------------------------------------
+  # server：Go 后端，容器内监听 8080
+  # ---------------------------------------------------------------------------
+  server:
+    image: ai-knowledge-server:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_BUCKET: ${S3_BUCKET}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      PARSER_BASE_URL: ${PARSER_BASE_URL}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
+      RERANK_BASE_URL: ${RERANK_BASE_URL:-}
+      RERANK_API_KEY: ${RERANK_API_KEY:-}
+      RERANK_MODEL: ${RERANK_MODEL:-}
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      parser:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-defaults
+      # 若 server 镜像为 distroless / scratch（无 shell、无 wget），
+      # 请镜像内提供 /app/server healthcheck 子命令并改成本地可执行探针。
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health || exit 1"]
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # ---------------------------------------------------------------------------
+  # parser：Python FastAPI 解析服务，容器内监听 8090，仅供 server 内网调用
+  # ---------------------------------------------------------------------------
+  parser:
+    image: ai-knowledge-parser:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      PORT: ${PARSER_PORT:-8090}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      ENABLE_DOCLING: ${ENABLE_DOCLING:-false}
+    volumes:
+      # 解析过程中的临时文件 / 中间产物，便于排障与清理
+      - docdata:/data/documents
+    healthcheck:
+      <<: *healthcheck-defaults
+      # parser 镜像自带 python，直接用标准库探活，避免依赖 curl
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PARSER_PORT:-8090}/health', timeout=3)" || exit 1
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # ---------------------------------------------------------------------------
+  # postgres：PostgreSQL 16 + pgvector 扩展
+  # 仅绑定 127.0.0.1，方便本机用 psql 调试，不对外暴露。
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # 首次初始化（数据卷为空）时自动创建 vector 扩展
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # ---------------------------------------------------------------------------
+  # minio：S3 兼容对象存储
+  # API 与 Console 仅绑定 127.0.0.1；生产环境请改用托管对象存储或加 TLS 反代。
+  # ---------------------------------------------------------------------------
+  minio:
+    image: minio/minio:${MINIO_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # ---------------------------------------------------------------------------
+  # nginx：统一入口
+  #   /      -> web（SPA history 回退）
+  #   /api/  -> server
+  #   /parse -> 不对外暴露（parser 只允许 server 内网调用）
+  # ---------------------------------------------------------------------------
+  nginx:
+    image: nginx:${NGINX_IMAGE_TAG:-1.27-alpine}
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-8080}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+    depends_on:
+      web:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # ---------------------------------------------------------------------------
+  # 可选：Redis（当前架构未引入）
+  # 默认不启动；如需使用，取消下面注释，compose 会在指定 profile 下启动：
+  #   docker compose --profile redis up -d
+  # 同时需要在 .env 中配置 REDIS_URL，并确认 server 已支持该配置。
+  # ---------------------------------------------------------------------------
+  # redis:
+  #   image: redis:7-alpine
+  #   profiles: ["redis"]
+  #   restart: unless-stopped
+  #   command: ["redis-server", "--appendonly", "yes"]
+  #   volumes:
+  #     - redisdata:/data
+  #   healthcheck:
+  #     test: ["CMD", "redis-cli", "ping"]
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 5
+  #   logging: *default-logging
+  #   networks:
+  #     - ai-knowledge
+
+volumes:
+  pgdata:
+  miniodata:
+  docdata:
+  # redisdata:
+
+networks:
+  ai-knowledge:
+    name: ai-knowledge
+    driver: bridge

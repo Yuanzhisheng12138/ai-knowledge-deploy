@@ -1,0 +1,41 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          # /api 转发到 server（SSE 相关注解见 values.yaml）
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "ai-knowledge.fullname" . }}-server
+                port:
+                  number: {{ .Values.server.port }}
+          # 其余路径由 web 提供静态资源
+          # parser 不通过 Ingress 暴露，仅可被集群内 server 访问
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "ai-knowledge.fullname" . }}-web
+                port:
+                  number: {{ .Values.web.port }}
+{{- end }}
