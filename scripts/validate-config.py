@@ -323,7 +323,7 @@ def check_compose(env):
     expect("${XINFERENCE_HOME:-/root/.xinference}" in yaml.safe_dump(xinf.get("volumes", [])), "缓存卷挂到 XINFERENCE_HOME")
     expect(isinstance(xinf.get("healthcheck"), dict) and bool(xinf["healthcheck"].get("test")), "xinference 配置健康检查")
     expect(xinf["healthcheck"].get("start_period") == "600s", "xinference start_period 给足模型加载时间")
-    expect(xinf.get("mem_limit") == "${XINFERENCE_MEMORY_LIMIT:-12g}", "xinference 内存可配")
+    expect(xinf.get("mem_limit") == "${XINFERENCE_MEMORY_LIMIT:-4g}", "xinference 内存可配且默认不超 VM")
     xinf_ports = [str(item) for item in (xinf.get("ports") or [])]
     if xinf_ports:
         expect(

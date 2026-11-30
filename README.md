@@ -319,7 +319,7 @@ podman exec ai-knowledge_postgres_1 psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 
 #### 资源与延迟预期
 
-- `XINFERENCE_MEMORY_LIMIT` 默认 `12g`。16GB Mac 适合低并发；24GB 更宽裕；
+- `XINFERENCE_MEMORY_LIMIT` 默认 `4g`（**不得超过 Podman machine 内存**）。4C/6G 的 VM 建议 4g；16GB VM 可用 8g；
   容器 VM 内存不足时模型加载会 OOM，先调大 Podman machine 内存。
 - CPU 推理的现实预期：短文本 embedding 单条约 50–300ms，rerank 10 条文档约 0.3–1s；
   并发能力有限，文档批量入库时 worker 会较慢，但不会失败。
@@ -365,7 +365,7 @@ podman exec ai-knowledge_postgres_1 psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 | `RERANK_MODEL` | `bge-reranker-v2-m3` | 重排模型 UID |
 | `XINFERENCE_IMAGE` | `docker.m.daocloud.io/xprobe/xinference:latest` | 本地模型服务镜像 |
 | `XINFERENCE_PORT` | `9997` | 容器内端口（仅内网） |
-| `XINFERENCE_MEMORY_LIMIT` | `12g` | 容器内存上限 |
+| `XINFERENCE_MEMORY_LIMIT` | `4g` | 容器内存上限（不要超过 VM 内存） |
 | `HF_ENDPOINT` | `https://hf-mirror.com` | 权重下载源 |
 | `PARSER_PORT` | `8090` | parser 容器端口，需与 `PARSER_BASE_URL`、健康检查一致 |
 | `PARSER_MAX_FILE_SIZE_MB` | `100` | parser 单文件上限，需与 Nginx 的 `client_max_body_size` 一致 |

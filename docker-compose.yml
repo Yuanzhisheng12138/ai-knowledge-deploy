@@ -270,7 +270,8 @@ services:
     # 本机调试入口，仅绑定 loopback。
     ports:
       - "127.0.0.1:${XINFERENCE_HOST_PORT:-9997}:9997"
-    mem_limit: ${XINFERENCE_MEMORY_LIMIT:-12g}
+    # 不得超过 Podman machine 的内存（4C/6G 的机器建议 4g）
+    mem_limit: ${XINFERENCE_MEMORY_LIMIT:-4g}
     # 镜像默认 CMD 为 /bin/bash，需显式启动模型服务。
     command: ["xinference-local", "--host", "0.0.0.0", "--port", "9997"]
     healthcheck:
