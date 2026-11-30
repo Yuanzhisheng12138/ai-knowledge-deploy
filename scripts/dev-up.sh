@@ -9,7 +9,7 @@
 #   --build-local     使用 compose build 段从同级仓库构建镜像（需三个仓库同级）
 #   --no-wait         只启动，不等待健康检查
 #   --timeout SECONDS 等待健康检查的超时时间（默认 240 秒）
-#   --env-file PATH   指定 env 文件（默认 .env）
+#   --env-file PATH   指定完整 env 文件（默认 .env；会替代而非叠加 .env）
 #   -h, --help        显示帮助
 set -euo pipefail
 
@@ -25,7 +25,7 @@ usage() {
   --build-local     使用 compose build 段从同级仓库构建镜像（需三个仓库同级）
   --no-wait         只启动，不等待健康检查
   --timeout SECONDS 等待健康检查的超时时间（默认 240 秒）
-  --env-file PATH   指定 env 文件（默认 .env）
+  --env-file PATH   指定完整 env 文件（默认 .env；会替代而非叠加 .env）
   -h, --help        显示帮助
 EOF
 }
@@ -34,6 +34,7 @@ BUILD_LOCAL=0
 WAIT=1
 TIMEOUT=240
 ENV_FILE=".env"
+ENV_FILE_EXPLICIT=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -59,6 +60,7 @@ while [[ $# -gt 0 ]]; do
         exit 2
       fi
       ENV_FILE="$2"
+      ENV_FILE_EXPLICIT=1
       shift 2
       ;;
     -h | --help)
@@ -78,6 +80,33 @@ if ! [[ "${TIMEOUT}" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+if [[ ! -f "${ENV_FILE}" ]]; then
+  echo "错误: env 文件不存在: ${ENV_FILE}" >&2
+  if [[ ${ENV_FILE_EXPLICIT} -eq 1 ]]; then
+    echo "--env-file 会替代默认 .env（不是追加），必须传入完整文件。建议：" >&2
+    echo "  cp .env /path/to/secrets.env && \$EDITOR /path/to/secrets.env" >&2
+  else
+    echo "请先执行: cp .env.example .env 并按提示修改。" >&2
+  fi
+  exit 1
+fi
+
+if [[ ${ENV_FILE_EXPLICIT} -eq 1 ]]; then
+  required_env=(DATABASE_URL POSTGRES_PASSWORD JWT_SECRET S3_BUCKET)
+  missing_env=()
+  for key in "${required_env[@]}"; do
+    if ! grep -qE "^[[:space:]]*(export[[:space:]]+)?${key}=.+" "${ENV_FILE}"; then
+      missing_env+=("${key}")
+    fi
+  done
+  if [[ ${#missing_env[@]} -gt 0 ]]; then
+    echo "错误: ${ENV_FILE} 缺少关键变量: ${missing_env[*]}" >&2
+    echo "--env-file 会替代默认 .env（不是叠加），需要完整文件；建议先复制再修改：" >&2
+    echo "  cp .env /path/to/secrets.env && \$EDITOR /path/to/secrets.env" >&2
+    exit 1
+  fi
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "错误: 未找到 docker，请先安装 Docker Desktop 或 Docker Engine。" >&2
   exit 1
@@ -85,12 +114,6 @@ fi
 
 if ! docker info >/dev/null 2>&1; then
   echo "错误: Docker daemon 未运行，请先启动 Docker。" >&2
-  exit 1
-fi
-
-if [[ ! -f "${ENV_FILE}" ]]; then
-  echo "错误: env 文件不存在: ${ENV_FILE}" >&2
-  echo "请先执行: cp .env.example .env 并按提示修改。" >&2
   exit 1
 fi
 

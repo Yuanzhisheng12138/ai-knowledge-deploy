@@ -91,6 +91,58 @@ scripts/check-env.sh
 
 该脚本会检查必需变量、数字型变量，以及是否仍有 `CHANGE_ME` 占位符；缺失时以非 0 退出。
 
+#### 密钥放在仓库外（推荐）
+
+按推荐顺序选择一种，不要把真实密钥写进会被提交的文件：
+
+**1）shell 导出单个变量（推荐，零文件）**
+
+已导出的环境变量会覆盖 `.env` 中的同名插值，未导出的仍来自 `.env`：
+
+```bash
+export LLM_API_KEY='sk-...'
+export EMBEDDING_API_KEY='...'
+scripts/dev-up.sh
+
+# Podman 等价写法（只覆盖导出的项）
+LLM_API_KEY='sk-...' python3 -m podman_compose up -d server worker
+```
+
+适合只补一两个敏感项；`export` 只在当前 shell 会话有效。
+
+**2）完整 env 文件放仓库外**
+
+```bash
+mkdir -p ~/.config/ai-knowledge
+cp .env ~/.config/ai-knowledge/secrets.env     # 必须先复制完整 .env
+chmod 600 ~/.config/ai-knowledge/secrets.env
+$EDITOR ~/.config/ai-knowledge/secrets.env
+
+scripts/dev-up.sh --env-file ~/.config/ai-knowledge/secrets.env
+# Podman：
+python3 -m podman_compose --env-file ~/.config/ai-knowledge/secrets.env up -d
+```
+
+> 重要：`--env-file` 是**替代** `.env`，不是叠加。只放一个 `LLM_API_KEY` 的文件会让
+> `DATABASE_URL`、`S3_BUCKET` 等全部变成空值，栈会直接不可用。`scripts/dev-up.sh`
+> 会检查 `DATABASE_URL` / `POSTGRES_PASSWORD` / `JWT_SECRET` / `S3_BUCKET`，
+> 缺失时直接报错退出。`scripts/check-env.sh --env-file` 同样是替代语义。
+
+**3）直接写在 `.env`**
+
+`.env` 已被 `.gitignore` 忽略，不会提交。可用以下命令确认：
+
+```bash
+git check-ignore -v .env          # 输出 .gitignore 命中行
+git ls-files | grep -E '^\.env$' || echo ".env 未被 git 跟踪"
+```
+
+仍然建议 `chmod 600 .env`，并且不要把密钥粘贴到 issue/聊天/提交信息中。
+
+**Kubernetes**：不要写进 `values.yaml`。使用 Secret（`kubectl create secret generic ...`，
+chart 通过 `secret.existingSecret` 引用），生产建议配合 external-secrets / sealed-secrets
+从密钥管理系统同步，详见「部署到 Kubernetes」章节。
+
 ### 2. 启动
 
 ```bash
@@ -292,6 +344,10 @@ scripts/check-env.sh
 podman-compose up -d --no-build
 podman ps --format '{{.Names}}\t{{.Status}}'
 ```
+
+> 密钥建议放在仓库外：使用 shell `export` 覆盖单项，或按「密钥放在仓库外」章节使用
+> 完整的仓库外 `--env-file`。注意 podman-compose 的 `--env-file` 同样是**替代** `.env`，
+> 需要完整文件。
 
 `depends_on` 的 `condition: service_healthy` 在 podman-compose 1.6 中可用：
 postgres/minio 健康后再启动 parser，随后 server/worker、web，最后 nginx。
