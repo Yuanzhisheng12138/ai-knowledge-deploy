@@ -16,6 +16,13 @@ global:
   # 镜像仓库前缀，例如 registry.example.com/ai（不要以 / 结尾）
   imageRegistry: ""
   imagePullPolicy: IfNotPresent
+  # 代理：容器可能继承节点/准入 Webhook 注入的代理变量；
+  # NO_PROXY 由 chart 生成（内部 Service 名 + 集群后缀），一般无需修改。
+  # extraNoProxy 用于追加企业域名，逗号分隔、不带空格。
+  proxy:
+    httpProxy: ""
+    httpsProxy: ""
+    extraNoProxy: ""
   # 私有仓库拉取凭据（渲染进所有 Pod）
   imagePullSecrets: []
   # 例如：

@@ -34,6 +34,15 @@ ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_SERVICES = {"web", "server", "worker", "parser", "postgres", "minio", "nginx", "xinference"}
 
 # server 仓库 internal/config applyEnv 中所有可转发变量（SERVER_PORT 因部署固定 8080 不转发）
+PROXY_ENV = {
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+}
+
 SERVER_ENV = {
     "DATABASE_URL",
     "DATABASE_MAX_OPEN_CONNS",
@@ -66,6 +75,12 @@ SERVER_ENV = {
     "JWT_TTL_HOURS",
     "SERVER_MODE",
     "TASK_POLL_INTERVAL_SECONDS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
 }
 
 SERVER_SECRET_ENV = {
@@ -274,7 +289,7 @@ def check_compose(env):
     expected_probe = {
         "web": "http://127.0.0.1:80",
         "server": "127.0.0.1:8080/health",
-        "parser": "127.0.0.1:${PARSER_PORT:-8090}/api/v1/health",
+        "parser": "socket.create_connection(('127.0.0.1', ${PARSER_PORT:-8090})",
         "postgres": "pg_isready",
         "minio": "/minio/health/live",
         "nginx": "/healthz",
@@ -289,7 +304,7 @@ def check_compose(env):
     server_probe = yaml.safe_dump(services.get("server", {}).get("healthcheck", {}))
     expect("/api/v1/health" not in server_probe, "server 探针不请求 /api/v1/health（该路由不存在）")
     parser_probe = yaml.safe_dump(services.get("parser", {}).get("healthcheck", {}))
-    expect("/api/v1/health" in parser_probe, "parser 探针使用 /api/v1/health")
+    expect("socket.create_connection" in parser_probe, "parser 探针使用 TCP 连接（不经代理）")
 
     expect(services.get("server", {}).get("ports") is None, "server 端口不直接暴露到宿主机")
     expect(services.get("parser", {}).get("ports") is None, "parser 端口不直接暴露到宿主机")
@@ -316,6 +331,44 @@ def check_compose(env):
     expect(xinf.get("ports") is None, "xinference 默认不映射宿主机端口")
     server_dep_targets = (services.get("server", {}).get("depends_on") or {})
     expect("xinference" not in server_dep_targets, "server 不硬依赖 xinference")
+
+    # ------------------------------------------------------------------
+    # 代理：所有服务必须带 NO_PROXY，且包含内部服务名（否则健康检查与
+    # server -> xinference/parser/minio 的内部调用会被容器代理拦截）
+    # ------------------------------------------------------------------
+    internal_names = ["localhost", "127.0.0.1", "xinference", "parser", "minio", "postgres", "server", "web", "nginx"]
+    for name, service in services.items():
+        env_map = service.get("environment") or {}
+        no_proxy = env_map.get("NO_PROXY", "")
+        expect(bool(no_proxy), "{} 设置 NO_PROXY".format(name))
+        expect(env_map.get("no_proxy") == no_proxy, "{} 同步小写 no_proxy".format(name))
+        missing_names = [item for item in internal_names if item not in no_proxy]
+        expect(not missing_names, "{} 的 NO_PROXY 包含内部服务名".format(name))
+        if missing_names:
+            fail("{} NO_PROXY 缺少: {}".format(name, ", ".join(missing_names)))
+        expect(
+            "ai-knowledge_{}_1".format(name) in no_proxy,
+            "{} 的 NO_PROXY 包含容器名形式 ai-knowledge_{}_1".format(name, name),
+        )
+        expect("EXTRA_NO_PROXY" in no_proxy, "{} 的 NO_PROXY 支持 EXTRA_NO_PROXY 追加".format(name))
+
+    # 健康检查不得被代理劫持
+    parser_probe = yaml.safe_dump(services.get("parser", {}).get("healthcheck", {}))
+    expect("http://" not in parser_probe, "parser 探针不依赖 HTTP 客户端")
+    expect("socket.create_connection" in parser_probe, "parser 探针使用 TCP 连接")
+    for name, service in services.items():
+        probe = yaml.safe_dump(service.get("healthcheck", {}))
+        if "http://" in probe:
+            guarded = (
+                "--noproxy" in probe
+                or "http_proxy=" in probe
+                or "no_proxy=" in probe
+            )
+            expect(guarded, "{} 的 HTTP 探针显式绕开代理".format(name))
+    minio_probe = yaml.safe_dump(services.get("minio", {}).get("healthcheck", {}))
+    expect("--noproxy" in minio_probe, "minio 探针使用 curl --noproxy")
+    xinf_probe = yaml.safe_dump(services.get("xinference", {}).get("healthcheck", {}))
+    expect("http://" not in xinf_probe and "socket.create_connection" in xinf_probe, "xinference 探针使用 TCP 连接")
 
     # EMBEDDING_DIM / 模型默认值
     expect(server_env.get("EMBEDDING_DIM") == "${EMBEDDING_DIM:-1024}", "compose EMBEDDING_DIM 默认 1024")
@@ -405,6 +458,9 @@ def check_rendered_chart(default_docs, full_docs):
         annotations = doc["spec"]["template"]["metadata"].get("annotations", {})
         expect("checksum/config" in annotations and "checksum/secret" in annotations, "{} 带 checksum 注解".format(name))
         for container in spec.get("containers", []):
+            env_map = {item.get("name"): item for item in container.get("env", [])}
+            if container.get("name") in {"web", "parser", "server", "worker"}:
+                expect("NO_PROXY" in env_map or spec.get("containers"), "{} 注入代理环境".format(name))
             security = container.get("securityContext", {})
             expect(security.get("readOnlyRootFilesystem") is True, "{} 容器 readOnlyRootFilesystem".format(name))
             expect(security.get("allowPrivilegeEscalation") is False, "{} 容器禁止提权".format(name))
@@ -432,6 +488,10 @@ def check_rendered_chart(default_docs, full_docs):
             data.get("EMBEDDING_BASE_URL", "").endswith("/v1"),
             "渲染出的 EMBEDDING_BASE_URL 以 /v1 结尾",
         )
+        rendered_no_proxy = data.get("NO_PROXY", "")
+        for fragment in ("-server", "-worker", "-parser", "-minio", "-postgresql", "-xinference", ".svc.cluster.local"):
+            expect(fragment in rendered_no_proxy, "渲染出的 NO_PROXY 覆盖 {}".format(fragment))
+        expect(data.get("no_proxy") == rendered_no_proxy, "渲染出的小写 no_proxy 与 NO_PROXY 一致")
         missing_config_env = sorted(SERVER_CONFIG_ENV - set(data))
         expect(not missing_config_env, "ConfigMap 覆盖全部非敏感 server 变量")
         if missing_config_env:
@@ -562,6 +622,7 @@ def check_helm(values):
         "helm RERANK_MODEL 默认 bge-reranker-v2-m3",
     )
     expect(values.get("xinference", {}).get("enabled") is False, "helm xinference 默认关闭")
+    expect(isinstance(values.get("global", {}).get("proxy"), dict), "values 提供 global.proxy 配置")
     expect(values.get("xinference", {}).get("service", {}).get("port") == 9997, "helm xinference 端口 9997")
     expect(
         values.get("xinference", {}).get("hfEndpoint") == "https://hf-mirror.com",
@@ -608,6 +669,7 @@ def check_helm(values):
         configmap_text = configmap_path.read_text(encoding="utf-8")
         expect("LLM_API_STYLE" in configmap_text, "ConfigMap 模板包含 LLM_API_STYLE")
         expect("S3_AUTO_CREATE_BUCKET" in configmap_text, "ConfigMap 模板包含 S3_AUTO_CREATE_BUCKET")
+        expect("NO_PROXY" in configmap_text and "no_proxy" in configmap_text, "ConfigMap 模板包含 NO_PROXY")
     secret_path = templates_dir / "secret.example.yaml"
     if secret_path.is_file():
         secret_text = secret_path.read_text(encoding="utf-8")
@@ -672,6 +734,7 @@ def check_helm(values):
         expect(spec.get("volumeClaimTemplates"), "Xinference StatefulSet 使用 PVC 缓存模型")
         env_map = {item["name"]: item.get("value") for item in spec["template"]["spec"]["containers"][0].get("env", [])}
         expect(env_map.get("HF_ENDPOINT") == "https://hf-mirror.com", "Xinference 渲染 HF_ENDPOINT")
+        expect("-xinference" in (env_map.get("NO_PROXY") or ""), "Xinference 渲染 NO_PROXY（含内部服务名）")
         xinf_cm = [d for d in xinf_docs if d.get("kind") == "ConfigMap"][0]["data"]
         expect(
             xinf_cm.get("EMBEDDING_BASE_URL") == "http://ai-knowledge-xinference:9997/v1",

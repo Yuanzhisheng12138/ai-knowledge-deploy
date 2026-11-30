@@ -23,6 +23,15 @@ data:
   S3_REGION: {{ .Values.config.s3.region | quote }}
   S3_USE_SSL: {{ .Values.config.s3.useSSL | quote }}
   S3_AUTO_CREATE_BUCKET: {{ .Values.config.s3.autoCreateBucket | quote }}
+  # 防止 Pod 继承节点代理后连不上内部 Service（Go 支持 CIDR，但用户注入的
+  # NO_PROXY 常写成 127.0.0.0/8，Python/部分客户端不识别）
+  NO_PROXY: {{ include "ai-knowledge.noProxy" . | quote }}
+  no_proxy: {{ include "ai-knowledge.noProxy" . | quote }}
+  # 代理可选：为空时不启用（空值对 Go/Python 均等同未设置）
+  HTTP_PROXY: {{ .Values.global.proxy.httpProxy | quote }}
+  http_proxy: {{ .Values.global.proxy.httpProxy | quote }}
+  HTTPS_PROXY: {{ .Values.global.proxy.httpsProxy | quote }}
+  https_proxy: {{ .Values.global.proxy.httpsProxy | quote }}
   LLM_BASE_URL: {{ .Values.config.llm.baseUrl | quote }}
   LLM_MODEL: {{ .Values.config.llm.model | quote }}
   LLM_API_STYLE: {{ .Values.config.llm.apiStyle | quote }}

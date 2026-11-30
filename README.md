@@ -523,6 +523,42 @@ podman machine stop        # 停止 Podman 虚拟机；所有容器随之停止�
 HNSW 余弦索引；上传文档可从 `pending` 流转到 `ready`（配置 Embedding 时）或
 明确失败（未配置 Embedding 时）；网关 SSE、静态资源与 SPA 回退均正常。
 
+### 代理环境（Clash / 企业代理）
+
+Podman Desktop 与宿主机代理软件（Clash、Surge、企业网关）会把
+`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 注入容器。这会带来两个真实故障：
+
+1. **健康检查被代理劫持**：容器里的 `NO_PROXY` 常写成 `127.0.0.0/8` 这类 CIDR，
+   Python 的 `urllib` 不识别，探针请求被发到代理并返回 502，容器明明正常却 `unhealthy`。
+2. **内部服务不可达**：`http://xinference:9997/v1`、`http://parser:8090`、`http://minio:9000`
+   这类服务名不在 `NO_PROXY` 中，server/worker 的 embedding、解析、对象存储请求会全部走代理。
+
+本仓库的处理：
+
+- compose 为**每个服务**注入 `NO_PROXY` / `no_proxy`，包含
+  `localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx`
+  以及 `ai-knowledge_<service>_1` 容器名形式；
+- `HTTP_PROXY` / `HTTPS_PROXY`（含小写）用 `${...:-}` 透传，**不写死代理地址**，未设置则为空；
+- 追加企业域名：在 `.env` 中设置 `EXTRA_NO_PROXY=.corp.example,.svc.local`（逗号分隔、不带空格），
+  compose 会自动拼到 `NO_PROXY` 末尾；
+- 健康检查绕开代理：parser / xinference 使用 TCP 连接探测；server / web / nginx 的
+  busybox `wget` 不支持 `--no-proxy`，因此用清空 `http_proxy` 等变量的方式直连；
+  minio 使用 `curl --noproxy '*'`；
+- Helm 侧：`global.proxy.extraNoProxy` 可追加域名，ConfigMap 与各 Deployment 会渲染
+  `NO_PROXY`（含 `<fullname>-server` 等 Service 名与 `.svc.cluster.local` 后缀）。
+
+验证是否生效：
+
+```bash
+# 容器内应包含内部服务名
+podman exec ai-knowledge_server_1 sh -c 'echo "$NO_PROXY"'
+# 直连（不经过代理）：xinference 未启动时应是 connection refused，而不是代理 502
+podman exec ai-knowledge_server_1 sh -c 'http_proxy= HTTP_PROXY= wget -qO- -T 3 http://xinference:9997/v1/models'
+```
+
+> 如果公司代理要求内部域名也走代理（少见），请从 `EXTRA_NO_PROXY` 中移除对应域名；
+> 反过来说，**不要**用宿主机的 `NO_PROXY` 覆盖容器内的值，否则会丢失上述内部服务名。
+
 ### Podman 已知问题
 
 | 现象 | 原因 / 处理 |

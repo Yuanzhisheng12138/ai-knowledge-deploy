@@ -51,6 +51,7 @@ spec:
               containerPort: {{ .Values.xinference.service.port }}
               protocol: TCP
           env:
+            {{- include "ai-knowledge.proxyEnv" . | nindent 12 }}
             # huggingface.co 在部分网络不可达，必须使用镜像站
             - name: HF_ENDPOINT
               value: {{ .Values.xinference.hfEndpoint | quote }}

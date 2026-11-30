@@ -80,6 +80,7 @@ spec:
               containerPort: {{ .Values.postgresql.service.port }}
               protocol: TCP
           env:
+            {{- include "ai-knowledge.proxyEnv" . | nindent 12 }}
             - name: POSTGRES_USER
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: POSTGRES_DB
@@ -229,6 +230,7 @@ spec:
               containerPort: {{ .Values.minio.service.consolePort }}
               protocol: TCP
           env:
+            {{- include "ai-knowledge.proxyEnv" . | nindent 12 }}
             - name: MINIO_ROOT_USER
               valueFrom:
                 secretKeyRef:

@@ -40,6 +40,8 @@ spec:
             - name: http
               containerPort: {{ .Values.web.port }}
               protocol: TCP
+          env:
+            {{- include "ai-knowledge.proxyEnv" . | nindent 12 }}
           {{- if .Values.web.probes.startup.enabled }}
           startupProbe:
             httpGet:
@@ -320,6 +322,7 @@ spec:
               containerPort: {{ .Values.parser.port }}
               protocol: TCP
           env:
+            {{- include "ai-knowledge.proxyEnv" . | nindent 12 }}
             # parser 使用 pydantic env_prefix=PARSER_，无前缀变量会被忽略
             - name: PARSER_PORT
               value: {{ .Values.parser.port | quote }}

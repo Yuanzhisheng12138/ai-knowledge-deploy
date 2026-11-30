@@ -264,3 +264,47 @@ Embedding base URL：
 {{- .Values.xinference.external.baseUrl -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+NO_PROXY：集群内 Service 名 + 回环地址 + 通用集群后缀。
+只包含集群后缀（.svc / .svc.cluster.local）即可覆盖 FQDN 形式，
+短名按完整名字列出；额外域名可通过 global.proxy.extraNoProxy 追加。
+*/}}
+{{- define "ai-knowledge.noProxy" -}}
+{{- $name := include "ai-knowledge.fullname" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $hosts := list "localhost" "127.0.0.1" "::1"
+    (printf "%s-server" $name) (printf "%s-worker" $name) (printf "%s-parser" $name)
+    (printf "%s-web" $name) (printf "%s-postgresql" $name) (printf "%s-minio" $name)
+    (printf "%s-xinference" $name) $name
+    (printf "%s-server.%s.svc" $name $ns) (printf "%s-parser.%s.svc" $name $ns)
+    (printf "%s-minio.%s.svc" $name $ns) (printf "%s-xinference.%s.svc" $name $ns)
+    ".svc" ".svc.cluster.local" ".cluster.local" -}}
+{{- $list := join "," $hosts -}}
+{{- with .Values.global.proxy.extraNoProxy -}}
+{{- $list = printf "%s,%s" $list . -}}
+{{- end -}}
+{{- $list -}}
+{{- end }}
+
+{{/*
+代理环境变量（供非 envFrom 的容器使用；server/worker 从 ConfigMap 读取）
+*/}}
+{{- define "ai-knowledge.proxyEnv" -}}
+- name: NO_PROXY
+  value: {{ include "ai-knowledge.noProxy" . | quote }}
+- name: no_proxy
+  value: {{ include "ai-knowledge.noProxy" . | quote }}
+{{- with .Values.global.proxy.httpProxy }}
+- name: HTTP_PROXY
+  value: {{ . | quote }}
+- name: http_proxy
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.global.proxy.httpsProxy }}
+- name: HTTPS_PROXY
+  value: {{ . | quote }}
+- name: https_proxy
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
