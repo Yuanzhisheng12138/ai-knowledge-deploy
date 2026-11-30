@@ -286,6 +286,32 @@ podman exec -T ai-knowledge_postgres_1 \
   | gzip -9 > "backup-$(date +%Y%m%d-%H%M%S).sql.gz"
 ```
 
+### 10.1 手动运行 worker / 迁移
+
+server 镜像的 `ENTRYPOINT` 是 `["api"]`，所以**不能**把 `worker` 当作镜像参数
+（`docker run <image> worker` 不会生效，`worker` 只会被当成 api 的参数）。
+必须覆盖 entrypoint：
+
+```bash
+# 单独运行 worker（连同一套网络与环境变量）
+# 注意：--env-file .env 不会套用 compose 的 ${VAR:-默认值}，模型地址需显式传入
+podman run --rm --network ai-knowledge --env-file .env \
+  -e EMBEDDING_BASE_URL=http://xinference:9997/v1 \
+  -e RERANK_BASE_URL=http://xinference:9997/v1 \
+  --entrypoint worker ai-knowledge-server:latest
+
+# 手动执行迁移（与 scripts/db-migrate.sh 等价）
+podman run --rm --network ai-knowledge --env-file .env \
+  --entrypoint migrate ai-knowledge-server:latest -dir /app/migrations
+```
+
+K8s 中同理：worker Deployment 使用 `command: ["/usr/local/bin/worker"]`，
+迁移 Job 使用 `command: ["/usr/local/bin/migrate"]`。
+
+> compose 的 `worker` 服务使用 `entrypoint: ["/usr/local/bin/worker"]`；
+> 已用 `podman inspect ai-knowledge_worker_1 --format '{{.Config.Entrypoint}}'`
+> 验证实际生效（输出 `/usr/local/bin/worker`）。
+
 cron 示例：
 
 ```cron

@@ -139,6 +139,10 @@ python3 -m podman_compose --profile models up -d xinference
 scripts/db-migrate.sh                      # 迁移 + 维度自检
 scripts/backup-db.sh --dir ./backups --keep 14
 scripts/model-up.sh / scripts/model-status.sh
+# 手动跑 worker（ENTRYPOINT 是 api，必须覆盖 entrypoint）
+podman run --rm --network ai-knowledge --env-file .env \
+  -e EMBEDDING_BASE_URL=http://xinference:9997/v1 \
+  --entrypoint worker ai-knowledge-server:latest
 python3 scripts/validate-config.py         # 配置自检（无需集群）
 ```
 
