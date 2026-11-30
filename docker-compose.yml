@@ -33,14 +33,15 @@ x-healthcheck-defaults: &healthcheck-defaults
 # 因此这里显式注入：
 #   - NO_PROXY / no_proxy：内部服务名 + 容器名 + 回环地址，并允许用
 #     EXTRA_NO_PROXY 追加企业域名（逗号分隔，不带空格）；
-#   - HTTP_PROXY / HTTPS_PROXY：用 :- 默认值语法透传宿主机设置，未设置则为空（空值不生效）。
+#   - HTTP_PROXY / HTTPS_PROXY：不在 compose 中声明，避免用空值覆盖 Podman machine
+#     注入的代理；需要覆盖时在 .env 设置后手工加入对应服务的 environment。
 # 注意：不要用宿主机 NO_PROXY 直接覆盖，否则会丢掉内部服务名。
 # -----------------------------------------------------------------------------
 x-proxy-environment: &proxy-environment
-  HTTP_PROXY: ${HTTP_PROXY:-}
-  HTTPS_PROXY: ${HTTPS_PROXY:-}
-  http_proxy: ${http_proxy:-}
-  https_proxy: ${https_proxy:-}
+  # 只覆盖 NO_PROXY；HTTP_PROXY / HTTPS_PROXY 不在这里声明，
+  # 让容器继续继承 Podman machine / containers.conf / Podman Desktop 注入的代理设置
+  # （显式写成空值会把注入值覆盖掉，导致外部 LLM 网关无法解析）。
+  # 如需在容器内显式指定代理，可在 .env 设置后在 x-server-environment 等处追加。
   NO_PROXY: "localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx,ai-knowledge_xinference_1,ai-knowledge_parser_1,ai-knowledge_minio_1,ai-knowledge_postgres_1,ai-knowledge_server_1,ai-knowledge_worker_1,ai-knowledge_web_1,ai-knowledge_nginx_1${EXTRA_NO_PROXY:+,}${EXTRA_NO_PROXY:-}"
   no_proxy: "localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx,ai-knowledge_xinference_1,ai-knowledge_parser_1,ai-knowledge_minio_1,ai-knowledge_postgres_1,ai-knowledge_server_1,ai-knowledge_worker_1,ai-knowledge_web_1,ai-knowledge_nginx_1${EXTRA_NO_PROXY:+,}${EXTRA_NO_PROXY:-}"
 
