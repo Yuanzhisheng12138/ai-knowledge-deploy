@@ -3,7 +3,7 @@
 记录各仓库的完成度与**实际验证过**的能力。未验证的内容明确标注，避免把
 「代码写完」当成「已经可用」。
 
-最后更新：2026-11-30
+最后更新：2026-11-30（含 Xinference 实测）
 
 ## 1. 概览
 
@@ -12,7 +12,7 @@
 | ai-knowledge-web | 阶段一（MVP） | 主要页面完成，可联调 |
 | ai-knowledge-server | 阶段一（MVP） | 核心链路完成，含 SSE 与异步任务 |
 | ai-knowledge-parser | 阶段一（MVP） | 多格式解析完成，Docling 可选 |
-| ai-knowledge-deploy | 阶段一 + 生产化 | Compose 全链路打通；Helm 完成静态验证，未上真实集群 |
+| ai-knowledge-deploy | 阶段一 + 生产化 | Compose 全链路打通（含 Xinference 向量化）；Helm 完成静态验证，未上真实集群 |
 
 ## 2. 各仓库完成度
 
@@ -65,14 +65,20 @@
 | parser 探针抗代理 | 由 unhealthy 恢复 healthy（改 TCP 探针） | `podman ps` |
 | Helm 渲染 | 默认 11、开 xinference 13、全开关 26 个资源；k8s 1.29 strict schema 全部通过 | helm + kubernetes-validate |
 | 维度 Job 脚本 | 空表自动 1536→1024；重复执行幂等；非空表拒绝并提示 | 临时数据库 |
+| Xinference 在 arm64 运行 | amd64 镜像经 qemu 启动成功，`bge-m3` 从 modelscope 加载，输出 1024 维 | `curl /v1/models`、`xinference list` |
+| 端到端入库（本地模型） | `bge-doc.md` 5 个 chunk 全部向量化，状态 `ready`，耗时约 3 分钟 | DB + worker 日志 |
+| 单条 embedding 延迟 | 33s / 43s（两次实测，4C/6G qemu 转译） | `curl -w time_total` |
+| 容器规模 | 8 个容器 healthy（含 `xinference`） | `podman ps` |
 
 ## 4. 已知缺口
 
 ### 4.1 未完成的环境验证
 
-- **Xinference amd64 在 arm64 上的可用性**：镜像为 linux/amd64，需要 qemu 转译；
-  尚未完成「启动 + 加载模型 + 推理延迟」实测。若不可用，改用宿主机原生运行
-  （见 [models.md](models.md) 5.3）。
+- **Xinference 在 arm64 上可用但很慢**：镜像为 linux/amd64，经 qemu 转译可以启动、
+  加载 `bge-m3`（1024 维）并完成入库；但单条 embedding 需 33–43 秒，
+  5 个 chunk 的文档入库约 3 分钟。适合低频演示/批量导入，不适合交互式检索。
+  `bge-reranker-v2-m3` 尚未加载，rerank 的实际延迟未测。交互式场景建议改用
+  宿主机原生运行（见 [models.md](models.md) 5.3）。
 - **真实 Kubernetes 集群**：没有集群，chart 仅通过 lint/template/schema 验证，
   未执行 `kubectl apply`；NetworkPolicy 的 CNI 行为、HPA 扩缩、PVC 绑定、
   Ingress/TLS、IRSA 均未验证。
@@ -92,7 +98,8 @@
 
 ## 5. 下一步建议
 
-1. 完成 Xinference 性能实测，决定「容器内 qemu」还是「宿主机原生 + host.containers.internal」。
+1. 实测 rerank 延迟，并决定交互式场景是否切到「宿主机原生 Xinference」；
+   当前 qemu 方案可用但单条 embedding 30–40 秒。
 2. 在真实集群跑一次完整安装（含迁移 hook、bucket-init、Ingress、TLS）。
 3. 建立 RAG 评测集，量化 rerank 与 chunk 策略收益。
 4. 补齐 RBAC 与审计，满足企业场景。

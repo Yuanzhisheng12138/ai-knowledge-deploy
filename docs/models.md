@@ -63,17 +63,26 @@ podman exec <cid> xinference launch --model-name bge-reranker-v2-m3 --model-type
 建议独立部署在有 GPU/大内存的节点）。关闭时通过
 `xinference.external.baseUrl` 指向外部实例。
 
-### 5.3 架构与性能风险（重要）
+### 5.3 架构与性能实测（重要）
 
 官方 `xprobe/xinference` 镜像为 **linux/amd64**。在 Apple Silicon 的 arm64
-Podman machine 上需要 qemu 转译：
+Podman machine（4C/6G）上经 qemu 转译的实测结果：
 
-- 容器可以启动，但 PyTorch 矩阵运算的转译开销很大，CPU 推理可能慢到不可用；
-- 首次加载模型与下载权重的时间会显著变长，内存占用也更难估计；
-- 目前**未完成**「镜像启动 + 模型加载 + 推理延迟」的完整实测，结论待定。
+| 项目 | 实测 |
+| --- | --- |
+| 容器启动 | 成功，健康检查通过（TCP 9997） |
+| 模型加载 | `bge-m3` 从 modelscope 加载，`launch_builtin_model` 约 65 秒（不含权重下载） |
+| 输出维度 | 1024（与配置一致） |
+| 单条 embedding | **33 秒 / 43 秒**（两次，短文本） |
+| 5 chunk 文档入库 | 约 3 分钟，最终 `ready` |
+| rerank | 尚未加载，延迟未测 |
 
-若实测不可用，推荐**宿主机原生运行** Xinference（macOS 原生进程），
-容器通过 `host.containers.internal` 访问：
+结论：**能用，但只适合低频演示或批量导入**。每次检索/问答前的 query embedding
+也要 30–40 秒，交互式体验不可接受。因此：
+
+- 本地演示：保留容器方案即可（compose profile `models`）。
+- 交互式开发或评估：推荐**宿主机原生运行** Xinference（macOS 原生进程），
+  容器通过 `host.containers.internal` 访问：
 
 ```bash
 # 宿主机（示例）
@@ -83,8 +92,11 @@ EMBEDDING_BASE_URL=http://host.containers.internal:9997/v1
 RERANK_BASE_URL=http://host.containers.internal:9997/v1
 ```
 
-注意把 `host.containers.internal` 保留在 `NO_PROXY` 中（compose 已包含该主机名
-在原始注入值里；如被覆盖，请在 `EXTRA_NO_PROXY` 追加）。
+注意把 `host.containers.internal` 加到 `EXTRA_NO_PROXY`（compose 的
+`NO_PROXY` 只列内部服务名与回环地址，不含宿主机别名）。
+
+内存方面：`XINFERENCE_MEMORY_LIMIT` 默认 4g，**不得超过 Podman machine 内存**；
+低于模型需求会导致加载被 OOM kill。
 
 ## 6. 维度与迁移
 

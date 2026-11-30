@@ -74,6 +74,9 @@ scripts/model-status.sh        # 查看已加载模型与实测维度
 首次会下载约 4.5GB 权重（缓存卷 `xinference-cache`）。未启动模型时 server
 仍可启动，上传文档会进入 `failed` 并给出明确错误。
 
+> 实测（arm64 VM + qemu 转译）：amd64 镜像可用，但单条 embedding 约 30–40 秒，
+> 交互式检索建议改用宿主机原生 Xinference，详见 [models.md](models.md) 5.3。
+
 ## 2. Kubernetes（K8s）
 
 ### 2.1 前置

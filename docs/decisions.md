@@ -138,3 +138,17 @@ Podman machine 注入的代理，导致远程 LLM 网关 DNS 解析超时。
 两个 Deployment，环境变量共用 ConfigMap/Secret。
 **影响**：构建与版本天然一致；扩缩容相互独立。代价是 worker 没有 HTTP 端口，
 健康检查改用进程检查（且不设置 liveness，避免误杀长任务）。
+
+---
+
+## ADR-013 本地模型默认容器化，交互式场景允许宿主机原生
+
+**日期**：2026-11-30
+**背景**：官方 Xinference 镜像仅提供 linux/amd64；在 arm64 Podman machine 上
+需要 qemu 转译。实测可以启动并完成向量化，但单条 embedding 33–43 秒，
+5 chunk 文档约 3 分钟，交互式检索体验差。
+**决策**：默认保留 compose profile `models` 的容器方案（低频演示、批量导入
+可用）；文档明确给出「宿主机原生 Xinference + `host.containers.internal`」
+的备选路径，不改业务代码，只改 `EMBEDDING_BASE_URL` / `RERANK_BASE_URL`。
+**影响**：两条路径共用同一 OpenAI 兼容契约，可以随时切换；宿主机方案需要
+把 `host.containers.internal` 加入 `EXTRA_NO_PROXY`，并自行管理进程生命周期。
