@@ -1,0 +1,30 @@
+{{- $root := . }}
+{{- if .Values.autoscaling.enabled }}
+{{- range $component := .Values.autoscaling.components }}
+{{- $svc := index $root.Values $component }}
+{{- if and $svc.enabled (has $component (list "web" "server" "worker" "parser")) }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "ai-knowledge.fullname" $root }}-{{ $component }}
+  labels:
+    {{- include "ai-knowledge.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "ai-knowledge.fullname" $root }}-{{ $component }}
+  minReplicas: {{ $root.Values.autoscaling.minReplicas }}
+  maxReplicas: {{ $root.Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $root.Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}
+{{- end }}

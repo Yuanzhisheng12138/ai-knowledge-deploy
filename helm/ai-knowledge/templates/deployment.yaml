@@ -7,39 +7,86 @@ metadata:
     {{- include "ai-knowledge.labels" . | nindent 4 }}
     app.kubernetes.io/component: web
 spec:
+  {{- if not (and .Values.autoscaling.enabled (has "web" .Values.autoscaling.components)) }}
   replicas: {{ .Values.web.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: {{ .Values.web.revisionHistoryLimit }}
+  strategy:
+    {{- toYaml .Values.web.strategy | nindent 4 }}
   selector:
     matchLabels:
       {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: web
   template:
     metadata:
+      annotations:
+        {{- include "ai-knowledge.podAnnotations" . | nindent 8 }}
       labels:
         {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: web
     spec:
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      terminationGracePeriodSeconds: {{ .Values.web.terminationGracePeriodSeconds }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      {{- include "ai-knowledge.podSecurityContext" . | nindent 6 }}
       containers:
         - name: web
           image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.web.image.repository "tag" .Values.web.image.tag) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.web.containerSecurityContext | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ .Values.web.port }}
               protocol: TCP
+          {{- if .Values.web.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            failureThreshold: {{ .Values.web.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.web.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.web.probes.startup.timeoutSeconds }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /
               port: http
-            initialDelaySeconds: 3
-            periodSeconds: 10
+            failureThreshold: {{ .Values.web.probes.readiness.failureThreshold }}
+            periodSeconds: {{ .Values.web.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.web.probes.readiness.timeoutSeconds }}
+          {{- if .Values.web.probes.liveness.enabled }}
           livenessProbe:
             httpGet:
               path: /
               port: http
-            initialDelaySeconds: 10
-            periodSeconds: 20
+            failureThreshold: {{ .Values.web.probes.liveness.failureThreshold }}
+            periodSeconds: {{ .Values.web.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.web.probes.liveness.timeoutSeconds }}
+          {{- end }}
           resources:
             {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            # readOnlyRootFilesystem 下 nginx 需要可写的配置/缓存/pid/tmp 目录；
+            # 官方入口会用 envsubst 把模板写入 /etc/nginx/conf.d
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: nginx-conf
+          emptyDir: {}
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
       {{- with .Values.web.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -48,10 +95,8 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.web.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "ai-knowledge.topologySpreadConstraints" (dict "root" . "component" "web") | nindent 6 }}
+      {{- include "ai-knowledge.affinity" (dict "root" . "component" "web" "affinity" .Values.web.affinity) | nindent 6 }}
 {{- end }}
 ---
 {{- if .Values.server.enabled }}
@@ -63,21 +108,34 @@ metadata:
     {{- include "ai-knowledge.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
 spec:
+  {{- if not (and .Values.autoscaling.enabled (has "server" .Values.autoscaling.components)) }}
   replicas: {{ .Values.server.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: {{ .Values.server.revisionHistoryLimit }}
+  strategy:
+    {{- toYaml .Values.server.strategy | nindent 4 }}
   selector:
     matchLabels:
       {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: server
   template:
     metadata:
+      annotations:
+        {{- include "ai-knowledge.podAnnotations" . | nindent 8 }}
       labels:
         {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: server
     spec:
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      terminationGracePeriodSeconds: {{ .Values.server.terminationGracePeriodSeconds }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      {{- include "ai-knowledge.podSecurityContext" . | nindent 6 }}
       containers:
         - name: server
           image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.server.image.repository "tag" .Values.server.image.tag) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "ai-knowledge.containerSecurityContext" (dict) | nindent 10 }}
           ports:
             - name: http
               containerPort: {{ .Values.server.port }}
@@ -87,20 +145,45 @@ spec:
                 name: {{ include "ai-knowledge.fullname" . }}-config
             - secretRef:
                 name: {{ include "ai-knowledge.secretName" . }}
+          {{- if .Values.server.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.server.healthPath }}
+              port: http
+            failureThreshold: {{ .Values.server.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.server.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.server.probes.startup.timeoutSeconds }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: {{ .Values.server.healthPath }}
               port: http
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            failureThreshold: {{ .Values.server.probes.readiness.failureThreshold }}
+            periodSeconds: {{ .Values.server.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.server.probes.readiness.timeoutSeconds }}
+          {{- if .Values.server.probes.liveness.enabled }}
           livenessProbe:
             httpGet:
               path: {{ .Values.server.healthPath }}
               port: http
-            initialDelaySeconds: 15
-            periodSeconds: 20
+            failureThreshold: {{ .Values.server.probes.liveness.failureThreshold }}
+            periodSeconds: {{ .Values.server.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.server.probes.liveness.timeoutSeconds }}
+          {{- end }}
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+      volumes:
+        - name: data
+          {{- if .Values.server.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "ai-knowledge.fullname" . }}-server-data
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.server.emptyDirSizeLimit }}
+          {{- end }}
       {{- with .Values.server.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -109,10 +192,8 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.server.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "ai-knowledge.topologySpreadConstraints" (dict "root" . "component" "server") | nindent 6 }}
+      {{- include "ai-knowledge.affinity" (dict "root" . "component" "server" "affinity" .Values.server.affinity) | nindent 6 }}
 {{- end }}
 ---
 {{- if .Values.worker.enabled }}
@@ -124,40 +205,67 @@ metadata:
     {{- include "ai-knowledge.labels" . | nindent 4 }}
     app.kubernetes.io/component: worker
 spec:
+  {{- if not (and .Values.autoscaling.enabled (has "worker" .Values.autoscaling.components)) }}
   replicas: {{ .Values.worker.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: {{ .Values.worker.revisionHistoryLimit }}
+  strategy:
+    {{- toYaml .Values.worker.strategy | nindent 4 }}
   selector:
     matchLabels:
       {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: worker
   template:
     metadata:
+      annotations:
+        {{- include "ai-knowledge.podAnnotations" . | nindent 8 }}
       labels:
         {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: worker
     spec:
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      terminationGracePeriodSeconds: {{ .Values.worker.terminationGracePeriodSeconds }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      {{- include "ai-knowledge.podSecurityContext" . | nindent 6 }}
       containers:
         # 与 server 同镜像，覆盖入口为 worker 二进制
         - name: worker
           image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.server.image.repository "tag" .Values.server.image.tag) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "ai-knowledge.containerSecurityContext" (dict) | nindent 10 }}
           command: ["/usr/local/bin/worker"]
           envFrom:
             - configMapRef:
                 name: {{ include "ai-knowledge.fullname" . }}-config
             - secretRef:
                 name: {{ include "ai-knowledge.secretName" . }}
+          {{- if .Values.worker.probes.startup.enabled }}
+          startupProbe:
+            exec:
+              command: ["pgrep", "-f", "/usr/local/bin/worker"]
+            failureThreshold: {{ .Values.worker.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.worker.probes.startup.periodSeconds }}
+          {{- end }}
           readinessProbe:
             exec:
               command: ["pgrep", "-f", "/usr/local/bin/worker"]
-            initialDelaySeconds: 5
-            periodSeconds: 10
-          livenessProbe:
-            exec:
-              command: ["pgrep", "-f", "/usr/local/bin/worker"]
-            initialDelaySeconds: 15
-            periodSeconds: 20
+            failureThreshold: {{ .Values.worker.probes.readiness.failureThreshold }}
+            periodSeconds: {{ .Values.worker.probes.readiness.periodSeconds }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+      volumes:
+        - name: data
+          {{- if .Values.server.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "ai-knowledge.fullname" . }}-server-data
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.server.emptyDirSizeLimit }}
+          {{- end }}
       {{- with .Values.worker.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -166,10 +274,8 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.worker.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "ai-knowledge.topologySpreadConstraints" (dict "root" . "component" "worker") | nindent 6 }}
+      {{- include "ai-knowledge.affinity" (dict "root" . "component" "worker" "affinity" .Values.worker.affinity) | nindent 6 }}
 {{- end }}
 ---
 {{- if .Values.parser.enabled }}
@@ -181,21 +287,34 @@ metadata:
     {{- include "ai-knowledge.labels" . | nindent 4 }}
     app.kubernetes.io/component: parser
 spec:
+  {{- if not (and .Values.autoscaling.enabled (has "parser" .Values.autoscaling.components)) }}
   replicas: {{ .Values.parser.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: {{ .Values.parser.revisionHistoryLimit }}
+  strategy:
+    {{- toYaml .Values.parser.strategy | nindent 4 }}
   selector:
     matchLabels:
       {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: parser
   template:
     metadata:
+      annotations:
+        {{- include "ai-knowledge.podAnnotations" . | nindent 8 }}
       labels:
         {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: parser
     spec:
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      terminationGracePeriodSeconds: {{ .Values.parser.terminationGracePeriodSeconds }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      {{- include "ai-knowledge.podSecurityContext" . | nindent 6 }}
       containers:
         - name: parser
           image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.parser.image.repository "tag" .Values.parser.image.tag) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "ai-knowledge.containerSecurityContext" (dict) | nindent 10 }}
           ports:
             - name: http
               containerPort: {{ .Values.parser.port }}
@@ -215,24 +334,41 @@ spec:
           volumeMounts:
             - name: docdata
               mountPath: {{ .Values.parser.tempDir }}
+            - name: tmp
+              mountPath: /tmp
+          {{- if .Values.parser.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.parser.healthPath }}
+              port: http
+            failureThreshold: {{ .Values.parser.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.parser.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.parser.probes.startup.timeoutSeconds }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: {{ .Values.parser.healthPath }}
               port: http
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            failureThreshold: {{ .Values.parser.probes.readiness.failureThreshold }}
+            periodSeconds: {{ .Values.parser.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.parser.probes.readiness.timeoutSeconds }}
+          {{- if .Values.parser.probes.liveness.enabled }}
           livenessProbe:
             httpGet:
               path: {{ .Values.parser.healthPath }}
               port: http
-            initialDelaySeconds: 15
-            periodSeconds: 20
+            failureThreshold: {{ .Values.parser.probes.liveness.failureThreshold }}
+            periodSeconds: {{ .Values.parser.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.parser.probes.liveness.timeoutSeconds }}
+          {{- end }}
           resources:
             {{- toYaml .Values.parser.resources | nindent 12 }}
       volumes:
         - name: docdata
           emptyDir:
             sizeLimit: {{ .Values.parser.tmpSizeLimit }}
+        - name: tmp
+          emptyDir: {}
       {{- with .Values.parser.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -241,8 +377,6 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.parser.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "ai-knowledge.topologySpreadConstraints" (dict "root" . "component" "parser") | nindent 6 }}
+      {{- include "ai-knowledge.affinity" (dict "root" . "component" "parser" "affinity" .Values.parser.affinity) | nindent 6 }}
 {{- end }}

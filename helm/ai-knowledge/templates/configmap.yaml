@@ -1,3 +1,7 @@
+{{- $s3 := include "ai-knowledge.s3Endpoint" . }}
+{{- if and (or .Values.server.enabled .Values.worker.enabled) (not $s3) (not .Values.server.persistence.enabled) }}
+{{- fail "server/worker 需要对象存储：请设置 minio.enabled=true 或 minio.external.endpoint，或开启 server.persistence.enabled=true 挂载 /app/data（多副本需 RWX StorageClass）" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

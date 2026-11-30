@@ -70,6 +70,7 @@ spec:
         {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: postgresql
     spec:
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
       containers:
         - name: postgresql
           image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.postgresql.image.repository "tag" .Values.postgresql.image.tag) }}
@@ -208,6 +209,7 @@ spec:
         {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: minio
     spec:
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
       containers:
         - name: minio
           image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.minio.image.repository "tag" .Values.minio.image.tag) }}

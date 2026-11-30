@@ -42,7 +42,11 @@ ai-knowledge-deploy/
 │   └── conf.d/default.conf     # 路由：/、/api/、/parse、SSE 配置
 ├── postgres/init/
 │   └── 01-extensions.sql       # 首次初始化时创建 vector / pg_trgm 扩展
-├── helm/ai-knowledge/          # Kubernetes Chart（web/server/parser + 可选依赖）
+├── helm/ai-knowledge/          # Kubernetes Chart（migrate hook、安全上下文、PDB/HPA/NP 等）
+├── k8s/
+│   ├── values-prod.yaml        # 生产基线 values（占位符需替换）
+│   └── manifests/              # make k8s-render 生成的纯 YAML 快照（GENERATED）
+├── Makefile                    # make k8s-render / chart-lint / validate
 ├── scripts/
 │   ├── dev-up.sh               # 启动并等待健康检查
 │   ├── dev-down.sh             # 停止（可选删除卷/镜像）
@@ -404,34 +408,164 @@ docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 
 修改 `.env` 的 `GATEWAY_PORT` / `POSTGRES_PORT` / `MINIO_API_PORT` / `MINIO_CONSOLE_PORT` 后重启。
 
-## Kubernetes / Helm
+## 部署到 Kubernetes
 
-`helm/ai-knowledge` 是等价的 K8s 部署骨架：
+本地开发用 Podman/compose；线上使用本 chart。两者使用相同的三个应用镜像，
+但线上不包含 nginx 容器，网关由 Ingress Controller 承担。
 
-- 默认部署 web / server / parser 三个 Deployment + Service；
-- `postgresql.enabled=false`、`minio.enabled=false` 时使用外部托管服务（生产推荐），通过 Secret 提供 `DATABASE_URL` 与 S3 凭据；
-- 置为 `true` 时部署单副本 StatefulSet / Deployment，仅适合测试或小规模场景；此时需保证 Secret 中的 `S3_ACCESS_KEY` / `S3_SECRET_KEY` 与内置 MinIO 的 root 账号一致，并手动创建桶；
-- Ingress 默认关闭，开启后 `/api` 转发 server、`/` 转发 web，parser 不暴露；
-- Secret 默认不创建，避免占位符密码进入集群。
+### 两种落地方式
+
+| 方式 | 数据库迁移 | 适用场景 |
+| --- | --- | --- |
+| Helm（`helm/ai-knowledge`） | `pre-install` / `pre-upgrade` hook Job 自动执行 | 生产推荐，支持升级/回滚/参数化 |
+| 纯 YAML（`k8s/manifests/ai-knowledge.yaml`） | 需手动执行迁移 Job | 无法使用 Helm 的 GitOps/审计场景 |
+
+### 前置条件
+
+- Kubernetes >= 1.24（`autoscaling/v2`、`policy/v1` PDB）。
+- Ingress Controller（默认假设 ingress-nginx；NetworkPolicy 依赖其 namespace 标签
+  `kubernetes.io/metadata.name=ingress-nginx`，不同实现请改
+  `networkPolicy.ingressControllerNamespaceSelector`）。
+- StorageClass：开启 `server.persistence` 或内置 postgres/minio 时需要；server 多副本需 RWX。
+- metrics-server：启用 HPA 时需要，且容器已设置 CPU requests。
+- 私有仓库：提前创建 pull secret（`global.imagePullSecrets`）。
+- 对象存储：**K8s 下必须配置 S3**（`minio.enabled=true` 或 `minio.external.endpoint`）；
+  若确实要用本地盘，开启 `server.persistence.enabled=true` 并把 `/app/data` 挂到
+  RWX PVC（server 与 worker 共用），否则 chart 渲染阶段会直接 `fail` 报错。
+
+### Chart 已包含的生产能力
+
+- 迁移 Job：`pre-install,pre-upgrade`、权重 `-5`、`hook-succeeded` 清理；
+  入口 `/usr/local/bin/migrate -dir /app/migrations`（与 server 仓库 `cmd/migrate` 一致）。
+- 共享 ServiceAccount（默认不挂载 API token，支持 IRSA/Workload Identity 注解）。
+- `global.imagePullSecrets` 注入所有 Pod（含可选 postgres/minio 与迁移 Job）。
+- Pod/容器安全上下文：`runAsNonRoot`、UID/GID 10001、`seccompProfile: RuntimeDefault`、
+  禁止提权、drop ALL、`readOnlyRootFilesystem`；web 仅额外保留 `NET_BIND_SERVICE` 绑定 80。
+- 分层探针：startup/readiness/liveness 分离；parser 冷启动阈值更大；worker 只有
+  startup/readiness（无 liveness，避免误杀长任务）。
+- 滚动更新 `maxUnavailable: 0 / maxSurge: 1`、`revisionHistoryLimit`、
+  可调 `terminationGracePeriodSeconds`（server 60s、worker 90s，便于 SSE 排空）。
+- `checksum/config`、`checksum/secret`：ConfigMap 或 chart 管理的 Secret 变化会触发滚动。
+- 可选 PDB、HPA（`autoscaling/v2`，默认 server/worker）、topologySpreadConstraints、
+  同组件 podAntiAffinity 预设。
+- 可选 NetworkPolicy：默认拒绝 + 仅放行 Ingress→web/server、server/worker→parser、
+  server/worker→postgres/minio、DNS 与 443/5432/9000 出站；支持 `extraEgress` 扩展。
+- resources 默认值与可覆盖值（parser 内存上限 2Gi）；不使用 0 requests。
+- 可选内置 PostgreSQL/MinIO（仅适合测试，生产用托管服务）。
+
+### 1. 创建 namespace 与 Secret
 
 ```bash
-helm lint helm/ai-knowledge
-helm template ai-knowledge helm/ai-knowledge > /tmp/rendered.yaml
+kubectl create namespace ai-knowledge
 
-helm upgrade --install ai-knowledge helm/ai-knowledge \
-  --namespace ai-knowledge --create-namespace \
-  --set image.tag=2024.11.30-1 \
-  --set secret.existingSecret=ai-knowledge-secret \
-  --set ingress.enabled=true \
-  --set ingress.host=kb.example.com
+kubectl -n ai-knowledge create secret generic ai-knowledge-secret \
+  --from-literal=DATABASE_URL='postgres://USER:PASSWORD@DBHOST:5432/ai_knowledge?sslmode=require' \
+  --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=S3_ACCESS_KEY='ACCESS_KEY' \
+  --from-literal=S3_SECRET_KEY='SECRET_KEY' \
+  --from-literal=LLM_API_KEY='' \
+  --from-literal=EMBEDDING_API_KEY='' \
+  --from-literal=RERANK_API_KEY=''
 ```
 
-迁移到 K8s 时注意：
+测试环境也可以 `--set secret.create=true` 让 chart 创建 Secret，但必须覆盖
+`secret.data.*` 占位符，生产不建议把密钥写进 values。
 
-- 数据库迁移建议做成独立的 Job/InitContainer，而不是放在 server 启动流程里；
-- 镜像拉取私库需配置 `imagePullSecrets`（可自行扩展 chart）；
-- PostgreSQL/MinIO 生产环境请使用云托管服务，并启用备份、监控与 TLS；
-- 多副本 server 需保证会话/JWT 无状态（当前使用 `JWT_SECRET` 校验，天然无状态）。
+### 2. 安装 / 升级 / 回滚
+
+```bash
+helm upgrade --install ai-knowledge helm/ai-knowledge \
+  --namespace ai-knowledge \
+  --set image.tag=2024.11.30-1 \
+  --set secret.existingSecret=ai-knowledge-secret \
+  --set minio.external.endpoint=https://s3.example.com \
+  --set ingress.enabled=true \
+  --set ingress.host=kb.example.com
+
+# 生产基线示例（含 HPA/PDB/NetworkPolicy/Ingress/TLS）
+helm upgrade --install ai-knowledge helm/ai-knowledge \
+  --namespace ai-knowledge -f k8s/values-prod.yaml
+
+helm history ai-knowledge -n ai-knowledge
+helm rollback ai-knowledge <REVISION> -n ai-knowledge
+```
+
+> 数据库迁移只做向上迁移；`helm rollback` 不会回滚 SQL。回滚应用版本前请确认
+> 数据库结构仍兼容。
+
+### 3. 检查迁移 Job
+
+```bash
+kubectl -n ai-knowledge get jobs -l app.kubernetes.io/component=migrate
+kubectl -n ai-knowledge logs job/ai-knowledge-migrate
+```
+
+成功时 Job 会被 `hook-succeeded` 自动删除；失败时保留，可查看日志与
+`kubectl describe job`。注意 `pre-upgrade` 使用的是**升级前**的 Secret：
+如果本次同时修改了 `DATABASE_URL`，请先手动更新 Secret 或单独执行迁移。
+
+### 4. 验证与运维
+
+```bash
+kubectl -n ai-knowledge get pods,svc,ingress,hpa,pdb
+kubectl -n ai-knowledge get networkpolicy          # 已启用时
+kubectl -n ai-knowledge rollout status deploy/ai-knowledge-server
+```
+
+- 扩缩容：默认 HPA 只作用于 server/worker（`autoscaling.components` 可加 web/parser）；
+  启用 HPA 的组件不再写死 `replicas`，升级不会覆盖副本数。手动扩容用
+  `kubectl scale deploy/ai-knowledge-server --replicas=N`（会与 HPA 冲突，二选一）。
+- PDB：`web/server/worker/parser.pdb.enabled` + `minAvailable`，滚动升级/节点维护时保护可用性。
+- 备份：托管数据库用云快照/PITR；自建库可用
+  `kubectl exec deploy/ai-knowledge-postgresql -- pg_dump ...`，PVC 可用 VolumeSnapshot；
+  对象存储启用版本控制/跨区域复制。
+
+### 5. 纯 YAML（不使用 Helm）
+
+```bash
+make k8s-render        # helm template -> k8s/manifests/ai-knowledge.yaml
+kubectl apply -f k8s/manifests/ai-knowledge.yaml
+```
+
+生成文件顶部带 `GENERATED ... DO NOT EDIT` 提示，chart/values 变更后必须重新生成。
+`kubectl apply` 不会执行 Helm hook，因此首次部署需手动跑迁移：
+
+```bash
+# 方式一：从 chart 渲染迁移 Job 并 apply（hook 注解对 kubectl 无效，会直接创建 Job）
+helm template ai-knowledge helm/ai-knowledge -f k8s/values-prod.yaml \
+  --show-only templates/migrate-job.yaml | kubectl -n ai-knowledge apply -f -
+
+# 方式二：已有 CronJob 时
+kubectl -n ai-knowledge create job --from=cronjob/<name> migrate-manual
+```
+
+纯 YAML 的取舍：没有 `helm rollback`/values 合并，Secret 与镜像 tag 需要自行维护；
+`schema` 校验、HPA/PDB 行为与 Helm 方式一致。
+
+### 6. 与 Podman 章节的关系
+
+- 本地：Podman/compose（`docker-compose.yml`），自带 nginx 网关、MinIO、PostgreSQL。
+- 线上：K8s + Helm，网关由 Ingress Controller 承担，数据库/对象存储建议托管。
+- 两者共享同一组镜像与环境变量契约；本地验证通过的 API/SSE 行为可直接复用到线上。
+
+### 7. 已知限制
+
+- 本仓库没有真实集群，chart 仅通过 `helm lint/template` 与 Kubernetes JSON Schema 校验，
+  未在集群中 `kubectl apply`。
+- NetworkPolicy 在部分 CNI 下可能拦截 kubelet 探针；如遇探针失败，放行节点网段或调整策略。
+- parser 使用 emptyDir 临时目录，Pod 重建后临时文件丢失（文档已完成入库）。
+- server 多副本 + RWO PVC 无法跨节点挂载；需要共享本地盘时请使用 RWX StorageClass。
+- `checksum/secret` 只能感知 chart 管理的 Secret；使用 `existingSecret` 时，Secret 内容变化
+  不会自动触发滚动，需要手动 `kubectl rollout restart`。
+- `secret.create=true` 时 Secret 属于 release 资源，而 pre-install 迁移 Job 早于 Secret 创建，
+  首次安装会失败；生产请使用 `existingSecret`，测试时可先以 `migrations.enabled=false` 安装。
+- NetworkPolicy 默认只放行 443/5432/9000 出站；使用 HTTP 模型服务或自定义端口时，
+  用 `networkPolicy.extraEgress` 追加规则。
+- `k8s/manifests` 由 Helm 渲染生成，不同 Helm 版本可能存在注释/顺序差异；以仓库快照为准，
+  修改 chart 后重新执行 `make k8s-render`。
+- 内置 postgres/minio 保留官方镜像默认用户（无法强制 UID 10001），仅建议测试环境使用。
+- 开启 `PARSER_ENABLE_DOCLING=true` 时，Docling/模型缓存可能需要可写的 HOME 缓存目录；
+  当前只挂载了 `/tmp` 与 `PARSER_TEMP_DIR`，如遇权限错误请追加 emptyDir 到 `~/.cache`。
 
 ## 配置自检（无需 Docker）
 

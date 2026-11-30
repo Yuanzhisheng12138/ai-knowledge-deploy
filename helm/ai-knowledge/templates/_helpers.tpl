@@ -95,3 +95,119 @@ parser 内网地址：只供 server 调用，不通过 Ingress 暴露
 {{- define "ai-knowledge.parserBaseUrl" -}}
 {{- printf "http://%s-parser:%v" (include "ai-knowledge.fullname" .) .Values.parser.port -}}
 {{- end }}
+
+{{/*
+ServiceAccount 名称
+*/}}
+{{- define "ai-knowledge.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "ai-knowledge.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Pod 注解：ConfigMap/Secret 内容变化时触发滚动更新
+*/}}
+{{- define "ai-knowledge.podAnnotations" -}}
+checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+checksum/secret: {{ include (print $.Template.BasePath "/secret.example.yaml") . | sha256sum }}
+{{- end }}
+
+{{/*
+私有仓库拉取凭据
+*/}}
+{{- define "ai-knowledge.imagePullSecrets" -}}
+{{- with .Values.global.imagePullSecrets }}
+imagePullSecrets:
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/*
+Pod 级安全上下文
+*/}}
+{{- define "ai-knowledge.podSecurityContext" -}}
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+{{- end }}
+
+{{/*
+容器级安全上下文；通过 addCapabilities 追加能力（web 的 80 端口需要 NET_BIND_SERVICE）
+用法：include "ai-knowledge.containerSecurityContext" (dict "addCapabilities" (list "NET_BIND_SERVICE"))
+*/}}
+{{- define "ai-knowledge.containerSecurityContext" -}}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+    {{- with .addCapabilities }}
+    add:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
+
+{{/*
+topologySpreadConstraints 预设
+用法：include "ai-knowledge.topologySpreadConstraints" (dict "root" . "component" "server")
+*/}}
+{{- define "ai-knowledge.topologySpreadConstraints" -}}
+{{- $root := .root -}}
+{{- with $root.Values.global.topologySpread }}
+{{- if .enabled }}
+topologySpreadConstraints:
+  - maxSkew: {{ .maxSkew }}
+    topologyKey: {{ .topologyKey }}
+    whenUnsatisfiable: {{ .whenUnsatisfiable }}
+    labelSelector:
+      matchLabels:
+        {{- include "ai-knowledge.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $.component }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+affinity：组件自定义 affinity + 可选的同组件反亲和预设
+用法：include "ai-knowledge.affinity" (dict "root" . "component" "server" "affinity" .Values.server.affinity)
+*/}}
+{{- define "ai-knowledge.affinity" -}}
+{{- $root := .root -}}
+{{- $component := .component -}}
+{{- $custom := .affinity -}}
+{{- $anti := $root.Values.global.podAntiAffinity -}}
+{{- if or $custom $anti.enabled }}
+affinity:
+  {{- with $custom }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+  {{- if $anti.enabled }}
+  podAntiAffinity:
+    {{- if eq $anti.type "hard" }}
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchLabels:
+            {{- include "ai-knowledge.selectorLabels" $root | nindent 12 }}
+            app.kubernetes.io/component: {{ $component }}
+        topologyKey: kubernetes.io/hostname
+    {{- else }}
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              {{- include "ai-knowledge.selectorLabels" $root | nindent 14 }}
+              app.kubernetes.io/component: {{ $component }}
+          topologyKey: kubernetes.io/hostname
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}

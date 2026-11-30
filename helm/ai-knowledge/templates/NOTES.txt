@@ -1,52 +1,82 @@
-ai-knowledge 已部署到命名空间 {{ .Release.Namespace }}。
+ai-knowledge 已部署到命名空间 {{ .Release.Namespace }}（chart {{ .Chart.Version }}）。
 
-1. 检查 Pod 状态：
-   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
-
-2. 访问方式：
+1. 访问地址
 {{- if .Values.ingress.enabled }}
-   http://{{ .Values.ingress.host }}
+   前端：{{ if .Values.ingress.tls }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}
+   API ：{{ if .Values.ingress.tls }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}/api/
 {{- else }}
-   Ingress 未启用，可在本地端口转发：
-   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ai-knowledge.fullname" . }}-web 8080:{{ .Values.web.port }}
-   然后访问 http://localhost:8080
-   API 调试：kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ai-knowledge.fullname" . }}-server 8080:{{ .Values.server.port }}
-   （注意：单独转发 web 不会代理 /api，联调请启用 Ingress 或分别转发）
+   Ingress 未启用，使用端口转发联调（生产请启用 Ingress）：
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ai-knowledge.fullname" . }}-web 8080:{{ .Values.web.port }}
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ai-knowledge.fullname" . }}-server 8081:{{ .Values.server.port }}
+   注意：单独转发 web 不会代理 /api，需要分别转发。
 {{- end }}
 
-3. 必填的 Secret：
+2. 数据库迁移 Job
+{{- if .Values.migrations.enabled }}
+   已作为 Helm hook 在应用启动前执行（pre-install/pre-upgrade）：
+     kubectl -n {{ .Release.Namespace }} get jobs -l app.kubernetes.io/component=migrate
+     kubectl -n {{ .Release.Namespace }} logs job/{{ include "ai-knowledge.fullname" . }}-migrate
+   成功后被 hook-succeeded 策略删除；失败会保留 Job，可用上面的 logs 排错。
+   注意：pre-upgrade 使用升级前已存在的 Secret，修改 DATABASE_URL 后请先手动迁移或先更新 Secret。
 {{- if .Values.secret.create }}
-   已根据 values 创建 Secret "{{ include "ai-knowledge.secretName" . }}"，
-   请确认其中的 DATABASE_URL / JWT_SECRET / S3_* 等占位符已替换为真实值。
-{{- else if .Values.secret.existingSecret }}
-   使用已有的 Secret "{{ .Values.secret.existingSecret }}"。
+   警告：secret.create=true 时 Secret 属于 release 资源，pre-install Job 早于 Secret 创建，
+   迁移会失败；请改用 existingSecret，或先用 migrations.enabled=false 安装后再升级。
+{{- end }}
 {{- else }}
-   未创建 Secret，请手动创建（否则 server 无法启动）：
+   已禁用自动迁移（migrations.enabled=false）。请手动执行：
+     kubectl -n {{ .Release.Namespace }} create job --from=cronjob/...  # 或参考 README 的 Job 示例
+{{- end }}
+
+3. 必填 Secret
+   应用通过 Secret 注入密钥，至少要包含以下 key：
+     DATABASE_URL        # postgres://user:pass@host:5432/db?sslmode=require
+     JWT_SECRET          # openssl rand -hex 32
+     S3_ACCESS_KEY       # 对象存储 access key
+     S3_SECRET_KEY       # 对象存储 secret key
+     LLM_API_KEY         # 可留空（chat 回退 echo，仅演示）
+     EMBEDDING_API_KEY   # 可留空（为空时文档会 failed，明确报错）
+     RERANK_API_KEY      # 可留空
+{{- if .Values.secret.create }}
+   本 release 使用 chart 创建的 Secret：{{ include "ai-knowledge.secretName" . }}
+   请确认 values 中的占位符已替换为真实值。
+{{- else if .Values.secret.existingSecret }}
+   使用已有 Secret：{{ .Values.secret.existingSecret }}
+{{- else }}
+   未创建 Secret，请手动创建（否则 server/worker/migrate 都会失败）：
      kubectl -n {{ .Release.Namespace }} create secret generic {{ include "ai-knowledge.secretName" . }} \
-       --from-literal=DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/DB?sslmode=disable' \
+       --from-literal=DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/DB?sslmode=require' \
        --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
        --from-literal=S3_ACCESS_KEY='ACCESS_KEY' \
        --from-literal=S3_SECRET_KEY='SECRET_KEY' \
        --from-literal=LLM_API_KEY='' \
        --from-literal=EMBEDDING_API_KEY='' \
        --from-literal=RERANK_API_KEY=''
-   或使用：--set secret.create=true 并覆盖 values 中的占位符（仅建议测试环境）。
 {{- end }}
 
-4. 依赖组件：
-{{- if .Values.postgresql.enabled }}
-   - 内置 PostgreSQL 已启用：svc/{{ include "ai-knowledge.fullname" . }}-postgresql（单副本，生产请改用托管数据库）
+4. 存储要求
+   当前 S3 端点：{{ include "ai-knowledge.s3Endpoint" . | default "未配置（本地 /app/data）" }}
+{{- if .Values.server.persistence.enabled }}
+   server.persistence 已开启，PVC：{{ include "ai-knowledge.fullname" . }}-server-data
 {{- else }}
-   - PostgreSQL：使用外部实例（DATABASE_URL 由 Secret 提供）
+   未开启 PVC；server/worker 使用 emptyDir（Pod 重建后本地文件丢失）。生产必须配置 S3。
+{{- end }}
+
+5. 依赖组件
+{{- if .Values.postgresql.enabled }}
+   - 内置 PostgreSQL：svc/{{ include "ai-knowledge.fullname" . }}-postgresql（单副本，生产建议托管数据库）
+{{- else }}
+   - PostgreSQL：外部实例（DATABASE_URL 由 Secret 提供）
 {{- end }}
 {{- if .Values.minio.enabled }}
-   - 内置 MinIO 已启用：svc/{{ include "ai-knowledge.fullname" . }}-minio
-     请确认 bucket "{{ .Values.config.s3.bucket }}" 已创建，且 Secret 中的
-     S3_ACCESS_KEY / S3_SECRET_KEY 与 MinIO root 账号（{{ .Values.minio.auth.rootUser }}）一致
+   - 内置 MinIO：svc/{{ include "ai-knowledge.fullname" . }}-minio（请先创建 bucket "{{ .Values.config.s3.bucket }}"）
 {{- else }}
-   - 对象存储：使用外部 S3 兼容服务（{{ .Values.minio.external.endpoint }}）
+   - 对象存储：外部 S3 兼容服务（{{ .Values.minio.external.endpoint }}）
 {{- end }}
 
-5. 迁移与备份：
-   数据库迁移由 server 仓库的迁移文件负责，K8s 环境建议用 Job 执行；
-   docker compose 环境可使用 scripts/db-migrate.sh 与 scripts/backup-db.sh。
+6. 常见失败
+   - Pod CrashLoopBackOff：查看 kubectl logs，确认 Secret 的 DATABASE_URL 可连通、S3 已配置。
+   - migrate Job 失败：核对 DATABASE_URL、数据库白名单、pgvector 扩展权限；Job 保留时可查 logs。
+   - 文档一直 pending：确认 worker Deployment 正常；没有 worker 不会消费 document_tasks。
+   - 上传 413：Ingress 的 proxy-body-size 与 parser 的 PARSER_MAX_FILE_SIZE_MB 需一致。
+   - 探针失败：启用 NetworkPolicy 后确认 CNI 放行 kubelet 探针；parser 冷启动慢时调大 startupProbe。
+   - HPA 不生效：需要 metrics-server，且容器必须设置 CPU requests。

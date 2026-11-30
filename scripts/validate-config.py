@@ -18,6 +18,8 @@
 
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,6 +67,12 @@ HELM_TEMPLATES = {
     "ingress.yaml",
     "configmap.yaml",
     "secret.example.yaml",
+    "migrate-job.yaml",
+    "serviceaccount.yaml",
+    "pdb.yaml",
+    "hpa.yaml",
+    "networkpolicy.yaml",
+    "pvc.yaml",
     "_helpers.tpl",
     "NOTES.txt",
 }
@@ -295,6 +303,99 @@ def check_nginx():
     expect("proxy_pass http://ai_knowledge_server;" in site, "/api/ 流量进入 server upstream")
 
 
+def run_helm_template(extra_args):
+    """返回渲染后的资源列表；helm 不存在时返回 None。"""
+    helm = shutil.which("helm")
+    if not helm:
+        return None
+    result = subprocess.run(
+        [
+            helm,
+            "template",
+            "ai-knowledge",
+            str(ROOT / "helm" / "ai-knowledge"),
+            "--namespace",
+            "ai-knowledge",
+        ]
+        + extra_args,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        fail("helm template 失败 ({}): {}".format(" ".join(extra_args), result.stderr.strip()[:600]))
+        return []
+    try:
+        return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    except yaml.YAMLError as exc:
+        fail("helm template 输出无法解析: {}".format(exc))
+        return []
+
+
+def check_rendered_chart(default_docs, full_docs):
+    def by_kind(docs, kind):
+        return [doc for doc in docs if doc.get("kind") == kind]
+
+    deployments = {doc["metadata"]["name"]: doc for doc in by_kind(default_docs, "Deployment")}
+    for component in ("web", "server", "worker", "parser"):
+        name = "ai-knowledge-{}".format(component)
+        expect(name in deployments, "渲染结果包含 Deployment {}".format(name))
+
+    for name, doc in deployments.items():
+        spec = doc["spec"]["template"]["spec"]
+        expect(spec.get("securityContext", {}).get("runAsNonRoot") is True, "{} Pod 级 runAsNonRoot".format(name))
+        expect(spec.get("securityContext", {}).get("fsGroup") == 10001, "{} Pod 级 fsGroup=10001".format(name))
+        annotations = doc["spec"]["template"]["metadata"].get("annotations", {})
+        expect("checksum/config" in annotations and "checksum/secret" in annotations, "{} 带 checksum 注解".format(name))
+        for container in spec.get("containers", []):
+            security = container.get("securityContext", {})
+            expect(security.get("readOnlyRootFilesystem") is True, "{} 容器 readOnlyRootFilesystem".format(name))
+            expect(security.get("allowPrivilegeEscalation") is False, "{} 容器禁止提权".format(name))
+            expect("ALL" in security.get("capabilities", {}).get("drop", []), "{} 容器 drop ALL".format(name))
+            expect(bool(container.get("resources", {}).get("requests")), "{} 容器设置 requests".format(name))
+            expect("startupProbe" in container, "{} 容器有 startupProbe".format(name))
+            expect("readinessProbe" in container, "{} 容器有 readinessProbe".format(name))
+            if name.endswith("-worker"):
+                expect("livenessProbe" not in container, "worker 不设置 liveness（避免误杀长任务）")
+            else:
+                expect("livenessProbe" in container, "{} 容器有 livenessProbe".format(name))
+        expect(doc["spec"].get("strategy", {}).get("type") == "RollingUpdate", "{} 使用 RollingUpdate".format(name))
+        if name.endswith(("-server", "-worker", "-web", "-parser")):
+            expect(doc["spec"].get("revisionHistoryLimit") is not None, "{} 设置 revisionHistoryLimit".format(name))
+
+    expect(len(by_kind(default_docs, "ServiceAccount")) == 1, "默认渲染包含 1 个 ServiceAccount")
+    jobs = by_kind(default_docs, "Job")
+    expect(len(jobs) == 1, "默认渲染包含 1 个迁移 Job")
+    if jobs:
+        annotations = jobs[0]["metadata"].get("annotations", {})
+        expect(annotations.get("helm.sh/hook") == "pre-install,pre-upgrade", "迁移 Job hook = pre-install,pre-upgrade")
+        expect(annotations.get("helm.sh/hook-weight") == "-5", "迁移 Job hook-weight = -5")
+        expect(
+            annotations.get("helm.sh/hook-delete-policy") == "before-hook-creation,hook-succeeded",
+            "迁移 Job hook-delete-policy 正确",
+        )
+        container = jobs[0]["spec"]["template"]["spec"]["containers"][0]
+        expect(container.get("command") == ["/usr/local/bin/migrate"], "迁移 Job 使用 server 镜像 migrate 入口")
+
+    if full_docs:
+        expect(len(by_kind(full_docs, "PodDisruptionBudget")) == 4, "全开关渲染出 4 个 PDB")
+        expect(len(by_kind(full_docs, "HorizontalPodAutoscaler")) == 2, "全开关渲染出 2 个 HPA")
+        expect(len(by_kind(full_docs, "NetworkPolicy")) == 7, "全开关渲染出 7 个 NetworkPolicy（含 migrate egress）")
+        expect(len(by_kind(full_docs, "PersistentVolumeClaim")) == 2, "全开关渲染出 server + minio PVC")
+        expect(len(by_kind(full_docs, "Ingress")) == 1, "全开关渲染出 Ingress")
+        for doc in by_kind(full_docs, "HorizontalPodAutoscaler"):
+            expect(doc.get("apiVersion") == "autoscaling/v2", "HPA 使用 autoscaling/v2")
+        for doc in by_kind(full_docs, "PodDisruptionBudget"):
+            expect(doc.get("apiVersion") == "policy/v1", "PDB 使用 policy/v1")
+        for name, doc in {d["metadata"]["name"]: d for d in by_kind(full_docs, "Deployment") if "-" in d["metadata"]["name"]}.items():
+            if name.endswith(("-web", "-server", "-worker", "-parser")):
+                spec = doc["spec"]["template"]["spec"]
+                pulls = spec.get("imagePullSecrets") or []
+                expect(any(item.get("name") == "registry-credentials" for item in pulls), "{} 渲染 imagePullSecrets".format(name))
+        policies = {d["metadata"]["name"]: d for d in by_kind(full_docs, "NetworkPolicy")}
+        expect("ai-knowledge-default-deny" in policies, "NetworkPolicy 包含 default-deny")
+
+
 def check_helm(values):
     section("Helm chart")
     chart_dir = ROOT / "helm" / "ai-knowledge"
@@ -312,6 +413,8 @@ def check_helm(values):
         chart = load_yaml(chart_dir / "Chart.yaml")
         expect(chart.get("name") == "ai-knowledge", "Chart 名称为 ai-knowledge")
         expect(chart.get("apiVersion") == "v2", "Chart apiVersion 为 v2")
+        version = str(chart.get("version", "0"))
+        expect(version != "0.1.0", "Chart version 已递增（当前 {}）".format(version))
     except yaml.YAMLError as exc:
         fail("Chart.yaml 解析失败: {}".format(exc))
 
@@ -319,7 +422,11 @@ def check_helm(values):
     if values is None:
         return
 
-    for key in ("web", "server", "worker", "parser", "postgresql", "minio", "ingress", "secret", "config"):
+    for key in (
+        "web", "server", "worker", "parser", "postgresql", "minio",
+        "ingress", "secret", "config", "migrations", "serviceAccount",
+        "autoscaling", "networkPolicy",
+    ):
         expect(key in values, "values 包含 {} 配置".format(key))
 
     expect(values.get("postgresql", {}).get("enabled") is False, "postgresql 默认不内置（生产用托管）")
@@ -327,12 +434,21 @@ def check_helm(values):
     expect(values.get("ingress", {}).get("enabled") is False, "ingress 默认关闭")
     expect(values.get("secret", {}).get("create") is False, "secret 默认不创建（避免占位符入库）")
     expect(values.get("worker", {}).get("enabled") is True, "worker 默认启用（异步文档处理）")
+    expect(values.get("migrations", {}).get("enabled") is True, "migrations 默认启用")
+    expect(values.get("serviceAccount", {}).get("automountServiceAccountToken") is False, "SA 默认不挂载 token")
 
     expect(values.get("server", {}).get("port") == 8080, "server 端口 8080")
     expect(values.get("parser", {}).get("port") == 8090, "parser 端口 8090")
     expect(values.get("web", {}).get("port") == 80, "web 容器端口 80")
     expect(values.get("server", {}).get("healthPath") == "/health", "server 健康检查路径为 /health")
     expect(values.get("parser", {}).get("healthPath") == "/api/v1/health", "parser 健康检查路径为 /api/v1/health")
+    expect(values.get("migrations", {}).get("args") == ["-dir", "/app/migrations"], "迁移 Job 参数与 cmd/migrate 一致")
+
+    for component in ("web", "server", "worker", "parser"):
+        section_values = values.get(component, {})
+        expect(bool(section_values.get("resources", {}).get("requests")), "{} 有默认 requests".format(component))
+        expect("pdb" in section_values, "{} 有 PDB 开关".format(component))
+        expect(bool(section_values.get("probes", {}).get("readiness")), "{} 有 readiness 探针配置".format(component))
 
     parser_values = values.get("parser", {})
     parser_env_values = parser_values.get("env", {})
@@ -351,9 +467,46 @@ def check_helm(values):
             )
         expect("PARSER_TEMP_DIR" in deployment and "PARSER_LOG_LEVEL" in deployment, "deployment 注入 PARSER_ 前缀变量")
         expect("MAX_UPLOAD_MB" not in deployment, "deployment 不使用无前缀 parser 变量")
+        helpers_text = (templates_dir / "_helpers.tpl").read_text(encoding="utf-8")
+        combined = deployment + "\n" + helpers_text
+        for fragment in ("runAsNonRoot", "readOnlyRootFilesystem", "startupProbe", "checksum/config", "strategy:"):
+            expect(fragment in combined, "deployment/helpers 包含 {}".format(fragment))
     if ingress_path.is_file():
         ingress = ingress_path.read_text(encoding="utf-8")
         expect("-parser" not in ingress, "Ingress 不暴露 parser")
+
+    manifests = ROOT / "k8s" / "manifests" / "ai-knowledge.yaml"
+    if manifests.is_file():
+        head = "\n".join(manifests.read_text(encoding="utf-8").splitlines()[:5])
+        expect("GENERATED by `make k8s-render`" in head, "k8s 快照带 GENERATED 头")
+
+    if shutil.which("helm") is None:
+        print("  [SKIP] 未找到 helm，跳过渲染级断言")
+        return
+
+    default_docs = run_helm_template([])
+    if default_docs is None:
+        return
+    full_args = [
+        "--set", "secret.create=true",
+        "--set", "secret.data.jwtSecret=test-jwt",
+        "--set", "secret.data.databaseUrl=postgres://u:p@db:5432/db",
+        "--set", "postgresql.enabled=true",
+        "--set", "minio.enabled=true",
+        "--set", "ingress.enabled=true",
+        "--set", "autoscaling.enabled=true",
+        "--set", "web.pdb.enabled=true",
+        "--set", "server.pdb.enabled=true",
+        "--set", "worker.pdb.enabled=true",
+        "--set", "parser.pdb.enabled=true",
+        "--set", "networkPolicy.enabled=true",
+        "--set", "global.imagePullSecrets[0].name=registry-credentials",
+        "--set", "server.persistence.enabled=true",
+    ]
+    full_docs = run_helm_template(full_args)
+    if full_docs is None:
+        return
+    check_rendered_chart(default_docs, full_docs)
 
 
 def check_shell():

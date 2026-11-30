@@ -1,0 +1,51 @@
+{{- if and .Values.migrations.enabled (or .Values.server.enabled .Values.worker.enabled) }}
+{{- /*
+数据库迁移 Job：Helm hook 先于应用执行。
+server 仓库 cmd/migrate 支持 -dir 参数，默认执行镜像内 /app/migrations，
+仅依赖 DATABASE_URL（由 Secret 注入）。
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-migrate
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.migrations.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "ai-knowledge.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "ai-knowledge.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- include "ai-knowledge.imagePullSecrets" . | nindent 6 }}
+      {{- include "ai-knowledge.podSecurityContext" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "ai-knowledge.image" (dict "root" . "repository" .Values.server.image.repository "tag" .Values.server.image.tag) }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- include "ai-knowledge.containerSecurityContext" (dict) | nindent 10 }}
+          command: ["/usr/local/bin/migrate"]
+          args:
+            {{- toYaml .Values.migrations.args | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ include "ai-knowledge.secretName" . }}
+          resources:
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

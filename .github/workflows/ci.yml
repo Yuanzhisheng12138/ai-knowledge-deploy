@@ -58,23 +58,6 @@ jobs:
         with:
           version: v3.14.4
 
-      - name: Lint chart
-        run: helm lint helm/ai-knowledge --strict
-
-      - name: Render with default values
-        run: helm template ai-knowledge helm/ai-knowledge > /tmp/rendered-default.yaml
-
-      - name: Render with optional dependencies enabled
-        run: |
-          helm template ai-knowledge helm/ai-knowledge \
-            --set secret.create=true \
-            --set secret.data.jwtSecret=test-jwt-secret \
-            --set secret.data.databaseUrl='postgres://user:pass@db.example.com:5432/ai_knowledge?sslmode=require' \
-            --set postgresql.enabled=true \
-            --set minio.enabled=true \
-            --set ingress.enabled=true \
-            > /tmp/rendered-full.yaml
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -83,12 +66,68 @@ jobs:
       - name: Install PyYAML
         run: python -m pip install --upgrade pip pyyaml
 
+      - name: Validate chart structure (includes render assertions)
+        run: python scripts/validate-config.py
+
+      - name: Lint default values
+        run: helm lint helm/ai-knowledge --strict
+
+      - name: Lint with optional dependencies
+        run: |
+          helm lint helm/ai-knowledge --strict \
+            --set secret.create=true \
+            --set secret.data.jwtSecret=test-jwt \
+            --set secret.data.databaseUrl='postgres://u:p@db:5432/db' \
+            --set postgresql.enabled=true \
+            --set minio.enabled=true
+
+      - name: Lint production values
+        run: helm lint helm/ai-knowledge --strict -f k8s/values-prod.yaml
+
+      - name: Render four value sets
+        run: |
+          set -e
+          helm template ai-knowledge helm/ai-knowledge > /tmp/render-default.yaml
+          helm template ai-knowledge helm/ai-knowledge \
+            --set secret.create=true \
+            --set secret.data.jwtSecret=test-jwt \
+            --set secret.data.databaseUrl='postgres://u:p@db:5432/db' \
+            --set postgresql.enabled=true \
+            --set minio.enabled=true \
+            > /tmp/render-deps.yaml
+          helm template ai-knowledge helm/ai-knowledge \
+            --set secret.create=true \
+            --set secret.data.jwtSecret=test-jwt \
+            --set secret.data.databaseUrl='postgres://u:p@db:5432/db' \
+            --set ingress.enabled=true \
+            --set ingress.host=kb.example.com \
+            --set ingress.tls[0].secretName=ai-knowledge-tls \
+            --set ingress.tls[0].hosts[0]=kb.example.com \
+            > /tmp/render-ingress.yaml
+          helm template ai-knowledge helm/ai-knowledge \
+            --set secret.create=true \
+            --set secret.data.jwtSecret=test-jwt \
+            --set secret.data.databaseUrl='postgres://u:p@db:5432/db' \
+            --set global.imagePullSecrets[0].name=registry-credentials \
+            --set autoscaling.enabled=true \
+            --set web.pdb.enabled=true \
+            --set server.pdb.enabled=true \
+            --set worker.pdb.enabled=true \
+            --set parser.pdb.enabled=true \
+            --set networkPolicy.enabled=true \
+            > /tmp/render-full.yaml
+
       - name: Verify rendered manifests are valid YAML
         run: |
           python - <<'PY'
           import yaml
 
-          for path in ("/tmp/rendered-default.yaml", "/tmp/rendered-full.yaml"):
+          for path in (
+              "/tmp/render-default.yaml",
+              "/tmp/render-deps.yaml",
+              "/tmp/render-ingress.yaml",
+              "/tmp/render-full.yaml",
+          ):
               with open(path, encoding="utf-8") as handle:
                   documents = [item for item in yaml.safe_load_all(handle) if item]
               if not documents:

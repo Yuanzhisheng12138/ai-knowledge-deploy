@@ -16,7 +16,21 @@
 - 网关对外端口由 `GATEWAY_PORT` 控制（默认 `8080`），容器内固定监听 `80`。
 - 转发头：`Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`。
 - 上传体积上限：`client_max_body_size 100m`，与 parser 的 `PARSER_MAX_FILE_SIZE_MB` 保持一致。
-- Kubernetes 下由 Ingress Controller 实现相同路由：`/api` → `server` Service，`/` → `web` Service，parser 仅 ClusterIP。
+- Kubernetes 下由 Ingress Controller 实现相同路由，见下方 Ingress 表；parser 仅 ClusterIP。
+
+### K8s Ingress 路由（Helm / 纯 YAML 一致）
+
+| 路径 | Backend Service | 端口 | pathType | 说明 |
+| --- | --- | --- | --- | --- |
+| `/api` | `<fullname>-server` | `8080` | `Prefix` | 原样转发，SSE 依赖 Ingress 注解关闭缓冲 |
+| `/` | `<fullname>-web` | `80` | `Prefix` | 静态资源 + SPA（由 web 镜像内 nginx 回退） |
+
+- `<fullname>` 来自 chart 的 fullname helper：release 名已包含 chart 名时等于 release 名，否则为 `<release>-ai-knowledge`。
+- 不存在 nginx 容器：网关由 Ingress Controller 承担；`/healthz` 是 compose 网关专用，K8s 下用各服务探针。
+- parser、worker 不在 Ingress 中暴露；parser 只接受 server/worker Pod 的入站流量（启用 NetworkPolicy 时）。
+- 上传上限由 Ingress 注解 `nginx.ingress.kubernetes.io/proxy-body-size` 与
+  `PARSER_MAX_FILE_SIZE_MB` 共同决定。
+- SSE 需要 `proxy-buffering: off`、`proxy-read-timeout: 3600`（chart 默认已配置）。
 
 ## 2. 服务端口与健康检查
 

@@ -1,0 +1,84 @@
+# =============================================================================
+# 生产环境示例 values（用于 make k8s-render 生成 k8s/manifests 快照）
+#
+# 这是“可直接参考”的生产基线，域名、镜像 tag、S3/模型地址均为占位符，
+# 上线前必须替换。密钥不写入本文件：使用已存在的 Secret（existingSecret）。
+# =============================================================================
+image:
+  tag: "0.1.0"
+
+global:
+  imagePullSecrets:
+    - name: registry-credentials
+  topologySpread:
+    enabled: true
+  podAntiAffinity:
+    enabled: false
+
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false
+
+secret:
+  create: false
+  existingSecret: ai-knowledge-secret
+
+config:
+  llm:
+    baseUrl: "https://llm.example.internal/v1"
+    model: "example-chat-model"
+  embedding:
+    baseUrl: "https://embedding.example.internal/v1"
+    model: "example-embedding"
+    dim: "1536"
+  rerank:
+    baseUrl: ""
+    model: ""
+  s3:
+    bucket: ai-knowledge
+
+minio:
+  enabled: false
+  external:
+    endpoint: "https://s3.example.internal"
+
+ingress:
+  enabled: true
+  className: nginx
+  host: ai-knowledge.example.com
+  tls:
+    - secretName: ai-knowledge-tls
+      hosts:
+        - ai-knowledge.example.com
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  components:
+    - server
+    - worker
+
+networkPolicy:
+  enabled: true
+
+web:
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+server:
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+worker:
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+parser:
+  pdb:
+    enabled: true
+    minAvailable: 1

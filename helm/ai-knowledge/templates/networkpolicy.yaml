@@ -1,0 +1,224 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- /*
+默认拒绝 + 精确放行。只作用于本 release 的 Pod（instance 标签），不影响同 namespace 的其他负载。
+注意：部分 CNI 会把 kubelet 探针流量也纳入策略，启用后如探针失败请放行节点网段。
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-default-deny
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-allow-ingress-web
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressControllerNamespaceSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.web.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-allow-ingress-server
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressControllerNamespaceSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.server.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-allow-server-to-parser
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: parser
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: parser
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - server
+                  - worker
+      ports:
+        - protocol: TCP
+          port: {{ .Values.parser.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-allow-server-to-data
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - postgresql
+          - minio
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - server
+                  - worker
+      ports:
+        - protocol: TCP
+          port: {{ .Values.postgresql.service.port }}
+        - protocol: TCP
+          port: {{ .Values.minio.service.apiPort }}
+        - protocol: TCP
+          port: {{ .Values.minio.service.consolePort }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-allow-server-egress
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - server
+          - worker
+  policyTypes:
+    - Egress
+  egress:
+    # parser
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "ai-knowledge.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: parser
+      ports:
+        - protocol: TCP
+          port: {{ .Values.parser.port }}
+    # 内置 postgres/minio
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  - postgresql
+                  - minio
+      ports:
+        - protocol: TCP
+          port: {{ .Values.postgresql.service.port }}
+        - protocol: TCP
+          port: {{ .Values.minio.service.apiPort }}
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsNamespaceSelector | nindent 14 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 外部 LLM/Embedding（443）、托管数据库（5432）、外部 S3（443/9000）
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 9000
+    {{- with .Values.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# 迁移 Job 也需要访问数据库（pre-upgrade 时旧 NetworkPolicy 依然生效）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "ai-knowledge.fullname" . }}-allow-migrate-egress
+  labels:
+    {{- include "ai-knowledge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ai-knowledge.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: migrate
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsNamespaceSelector | nindent 14 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 443
+{{- end }}
