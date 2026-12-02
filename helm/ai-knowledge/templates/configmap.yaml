@@ -47,6 +47,19 @@ data:
   RERANK_MODEL: {{ .Values.config.rerank.model | quote }}
   RERANK_REQUIRED: {{ .Values.config.rerank.required | quote }}
   RERANK_TIMEOUT_SECONDS: {{ .Values.config.rerank.timeoutSeconds | quote }}
+  # 观测证据：Grafana 面板链接 / 监控截图（白名单留空则禁用）
+  VISION_BASE_URL: {{ .Values.config.vision.baseUrl | quote }}
+  VISION_MODEL: {{ .Values.config.vision.model | quote }}
+  VISION_MAX_IMAGE_BYTES: {{ .Values.config.vision.maxImageBytes | quote }}
+  VISION_MAX_IMAGES_PER_MESSAGE: {{ .Values.config.vision.maxImagesPerMessage | quote }}
+  VISION_TIMEOUT_SECONDS: {{ .Values.config.vision.timeoutSeconds | quote }}
+  VISION_ALLOW_LINK_FETCH: {{ .Values.config.vision.allowLinkFetch | quote }}
+  VISION_ALLOWED_HOSTS: {{ .Values.config.vision.allowedHosts | quote }}
+  GRAFANA_ALLOWED_HOSTS: {{ .Values.config.grafana.allowedHosts | quote }}
+  GRAFANA_TIMEOUT_SECONDS: {{ .Values.config.grafana.timeoutSeconds | quote }}
+  GRAFANA_MAX_PANELS: {{ .Values.config.grafana.maxPanels | quote }}
+  GRAFANA_MAX_QUERIES: {{ .Values.config.grafana.maxQueries | quote }}
+  GRAFANA_MAX_DATA_POINTS: {{ .Values.config.grafana.maxDataPoints | quote }}
   RETRIEVAL_VECTOR_TOP_K: {{ .Values.config.retrieval.vectorTopK | quote }}
   RETRIEVAL_KEYWORD_TOP_K: {{ .Values.config.retrieval.keywordTopK | quote }}
   RETRIEVAL_FUSION_K: {{ .Values.config.retrieval.fusionK | quote }}

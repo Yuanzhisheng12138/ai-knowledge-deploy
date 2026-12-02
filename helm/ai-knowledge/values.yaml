@@ -320,6 +320,22 @@ config:
     # true: 重排失败即报错；false（默认）: 降级为原召回顺序
     required: "false"
     timeoutSeconds: "60"
+  # 观测证据：Grafana 面板链接 / 监控截图分析
+  # 两个功能都依赖主机白名单，留空则禁用（防止 SSRF）。多个主机用英文逗号分隔。
+  vision:
+    baseUrl: ""
+    model: qwen3.5-ocr
+    maxImageBytes: "8388608"
+    maxImagesPerMessage: "3"
+    timeoutSeconds: "60"
+    allowLinkFetch: "false"
+    allowedHosts: ""
+  grafana:
+    allowedHosts: ""
+    timeoutSeconds: "30"
+    maxPanels: "20"
+    maxQueries: "50"
+    maxDataPoints: "200"
   retrieval:
     vectorTopK: "30"
     keywordTopK: "30"
@@ -359,6 +375,9 @@ secret:
     llmApiKey: ""
     embeddingApiKey: ""
     rerankApiKey: ""
+    # 观测证据相关凭据（可留空：匿名 Grafana 与回落 LLM 的视觉模型）
+    visionApiKey: ""
+    grafanaToken: ""
 
 # -----------------------------------------------------------------------------
 # 可选依赖：PostgreSQL 16 + pgvector（生产建议使用托管数据库）
