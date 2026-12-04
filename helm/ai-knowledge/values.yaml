@@ -332,6 +332,8 @@ config:
     allowedHosts: ""
   grafana:
     allowedHosts: "" # 认证连接的初始放行域名
+    anonymousPrivateOrigins: "" # 匿名 Grafana 精确来源到单个私网 IPv4 的映射
+    miniDashboardSharedOrigins: "" # 逗号分隔，使用可互相复用模板的已配置私网来源
     mcpUrl: ""
     mcpAnonymousUrl: ""
     mcpUpstreamAuthConfigured: false
