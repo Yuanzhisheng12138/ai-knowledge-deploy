@@ -55,6 +55,11 @@ data:
   VISION_TIMEOUT_SECONDS: {{ .Values.config.vision.timeoutSeconds | quote }}
   VISION_ALLOW_LINK_FETCH: {{ .Values.config.vision.allowLinkFetch | quote }}
   VISION_ALLOWED_HOSTS: {{ .Values.config.vision.allowedHosts | quote }}
+  GRAFANA_MCP_URL: {{ .Values.config.grafana.mcpUrl | quote }}
+  GRAFANA_MCP_ANONYMOUS_URL: {{ .Values.config.grafana.mcpAnonymousUrl | quote }}
+  GRAFANA_MCP_UPSTREAM_AUTH_CONFIGURED: {{ .Values.config.grafana.mcpUpstreamAuthConfigured | quote }}
+  GRAFANA_MCP_SCOPES: {{ .Values.config.grafana.mcpScopes | quote }}
+  GRAFANA_MCP_TARGETS: {{ .Values.config.grafana.mcpTargets | quote }}
   GRAFANA_ALLOWED_HOSTS: {{ .Values.config.grafana.allowedHosts | quote }}
   GRAFANA_TIMEOUT_SECONDS: {{ .Values.config.grafana.timeoutSeconds | quote }}
   GRAFANA_MAX_PANELS: {{ .Values.config.grafana.maxPanels | quote }}

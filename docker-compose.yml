@@ -42,8 +42,8 @@ x-proxy-environment: &proxy-environment
   # 让容器继续继承 Podman machine / containers.conf / Podman Desktop 注入的代理设置
   # （显式写成空值会把注入值覆盖掉，导致外部 LLM 网关无法解析）。
   # 如需在容器内显式指定代理，可在 .env 设置后在 x-server-environment 等处追加。
-  NO_PROXY: "localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx,ai-knowledge_xinference_1,ai-knowledge_parser_1,ai-knowledge_minio_1,ai-knowledge_postgres_1,ai-knowledge_server_1,ai-knowledge_worker_1,ai-knowledge_web_1,ai-knowledge_nginx_1${EXTRA_NO_PROXY:+,}${EXTRA_NO_PROXY:-}"
-  no_proxy: "localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx,ai-knowledge_xinference_1,ai-knowledge_parser_1,ai-knowledge_minio_1,ai-knowledge_postgres_1,ai-knowledge_server_1,ai-knowledge_worker_1,ai-knowledge_web_1,ai-knowledge_nginx_1${EXTRA_NO_PROXY:+,}${EXTRA_NO_PROXY:-}"
+  NO_PROXY: "localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx,mcp-grafana,ai-knowledge_mcp-grafana_1,ai-knowledge_xinference_1,ai-knowledge_parser_1,ai-knowledge_minio_1,ai-knowledge_postgres_1,ai-knowledge_server_1,ai-knowledge_worker_1,ai-knowledge_web_1,ai-knowledge_nginx_1${EXTRA_NO_PROXY:+,}${EXTRA_NO_PROXY:-}"
+  no_proxy: "localhost,127.0.0.1,::1,xinference,parser,minio,postgres,server,worker,web,nginx,mcp-grafana,ai-knowledge_mcp-grafana_1,ai-knowledge_xinference_1,ai-knowledge_parser_1,ai-knowledge_minio_1,ai-knowledge_postgres_1,ai-knowledge_server_1,ai-knowledge_worker_1,ai-knowledge_web_1,ai-knowledge_nginx_1${EXTRA_NO_PROXY:+,}${EXTRA_NO_PROXY:-}"
 
 # server / worker 共用同一份环境变量，避免两处漂移
 x-server-environment: &server-environment
@@ -98,6 +98,12 @@ x-server-environment: &server-environment
   # 允许的 Grafana 主机白名单，必须显式配置（逗号分隔），留空则禁用该功能
   GRAFANA_ALLOWED_HOSTS: ${GRAFANA_ALLOWED_HOSTS:-}
   GRAFANA_TOKEN: ${GRAFANA_TOKEN:-}
+  GRAFANA_MCP_URL: ${GRAFANA_MCP_URL:-}
+  GRAFANA_MCP_TOKEN: ${GRAFANA_MCP_TOKEN:-}
+  GRAFANA_MCP_ANONYMOUS_URL: ${GRAFANA_MCP_ANONYMOUS_URL:-}
+  GRAFANA_MCP_UPSTREAM_AUTH_CONFIGURED: ${GRAFANA_MCP_UPSTREAM_AUTH_CONFIGURED:-${GRAFANA_MCP_UPSTREAM_TOKEN:+true}}
+  GRAFANA_MCP_SCOPES: ${GRAFANA_MCP_SCOPES:-}
+  GRAFANA_MCP_TARGETS: ${GRAFANA_MCP_TARGETS:-}
   GRAFANA_TIMEOUT_SECONDS: ${GRAFANA_TIMEOUT_SECONDS:-30}
   GRAFANA_MAX_PANELS: ${GRAFANA_MAX_PANELS:-20}
   GRAFANA_MAX_QUERIES: ${GRAFANA_MAX_QUERIES:-50}
@@ -186,6 +192,26 @@ services:
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "pgrep -f /usr/local/bin/worker >/dev/null || exit 1"]
+    logging: *default-logging
+    networks:
+      - ai-knowledge
+
+  # 可选 Grafana MCP，配置 .env 后通过 grafana-mcp profile 启动。
+  mcp-grafana:
+    image: docker.io/grafana/mcp-grafana:2.5.0
+    profiles: ["grafana-mcp"]
+    entrypoint: ["/app/mcp-grafana"]
+    command: ["--transport", "streamable-http", "--address", "0.0.0.0:8000", "--allowed-hosts", "mcp-grafana:8000,localhost:8000,127.0.0.1:8000", "--enabled-tools", "runpanelquery,dashboard", "--disable-write", "--usage-stats=disabled", "--grafana-timeout", "20s"]
+    environment:
+      <<: *proxy-environment
+      GRAFANA_URL: ${GRAFANA_MCP_UPSTREAM_URL:-}
+      GRAFANA_SERVICE_ACCOUNT_TOKEN: ${GRAFANA_MCP_UPSTREAM_TOKEN:-}
+      MCP_GRAFANA_SERVER_TOKEN: ${GRAFANA_MCP_TOKEN:-}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     logging: *default-logging
     networks:
       - ai-knowledge

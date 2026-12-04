@@ -394,8 +394,8 @@ data:
   S3_AUTO_CREATE_BUCKET: "true"
   # 防止 Pod 继承节点代理后连不上内部 Service（Go 支持 CIDR，但用户注入的
   # NO_PROXY 常写成 127.0.0.0/8，Python/部分客户端不识别）
-  NO_PROXY: "localhost,127.0.0.1,::1,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
-  no_proxy: "localhost,127.0.0.1,::1,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
+  NO_PROXY: "localhost,127.0.0.1,::1,mcp-grafana,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
+  no_proxy: "localhost,127.0.0.1,::1,mcp-grafana,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
   # 代理可选：为空时不启用（空值对 Go/Python 均等同未设置）
   HTTP_PROXY: ""
   http_proxy: ""
@@ -416,6 +416,24 @@ data:
   RERANK_MODEL: "bge-reranker-v2-m3"
   RERANK_REQUIRED: "false"
   RERANK_TIMEOUT_SECONDS: "60"
+  # 观测证据：Grafana 面板链接 / 监控截图（白名单留空则禁用）
+  VISION_BASE_URL: ""
+  VISION_MODEL: "qwen3.5-ocr"
+  VISION_MAX_IMAGE_BYTES: "8388608"
+  VISION_MAX_IMAGES_PER_MESSAGE: "3"
+  VISION_TIMEOUT_SECONDS: "60"
+  VISION_ALLOW_LINK_FETCH: "false"
+  VISION_ALLOWED_HOSTS: ""
+  GRAFANA_MCP_URL: ""
+  GRAFANA_MCP_ANONYMOUS_URL: ""
+  GRAFANA_MCP_UPSTREAM_AUTH_CONFIGURED: "false"
+  GRAFANA_MCP_SCOPES: ""
+  GRAFANA_MCP_TARGETS: ""
+  GRAFANA_ALLOWED_HOSTS: ""
+  GRAFANA_TIMEOUT_SECONDS: "30"
+  GRAFANA_MAX_PANELS: "20"
+  GRAFANA_MAX_QUERIES: "50"
+  GRAFANA_MAX_DATA_POINTS: "200"
   RETRIEVAL_VECTOR_TOP_K: "30"
   RETRIEVAL_KEYWORD_TOP_K: "30"
   RETRIEVAL_FUSION_K: "60"
@@ -532,7 +550,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
+        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -570,9 +588,9 @@ spec:
               protocol: TCP
           env:
             - name: NO_PROXY
-              value: "localhost,127.0.0.1,::1,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
+              value: "localhost,127.0.0.1,::1,mcp-grafana,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
             - name: no_proxy
-              value: "localhost,127.0.0.1,::1,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
+              value: "localhost,127.0.0.1,::1,mcp-grafana,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
           startupProbe:
             httpGet:
               path: /
@@ -661,7 +679,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
+        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -775,7 +793,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
+        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -877,7 +895,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: aecaf02562dd8b71b52a48b8300028234e7de172d01f1e6e0e7f5722b6fe2129
+        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -913,9 +931,9 @@ spec:
               protocol: TCP
           env:
             - name: NO_PROXY
-              value: "localhost,127.0.0.1,::1,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
+              value: "localhost,127.0.0.1,::1,mcp-grafana,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
             - name: no_proxy
-              value: "localhost,127.0.0.1,::1,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
+              value: "localhost,127.0.0.1,::1,mcp-grafana,ai-knowledge-server,ai-knowledge-worker,ai-knowledge-parser,ai-knowledge-web,ai-knowledge-postgresql,ai-knowledge-minio,ai-knowledge-xinference,ai-knowledge,ai-knowledge-server.ai-knowledge.svc,ai-knowledge-parser.ai-knowledge.svc,ai-knowledge-minio.ai-knowledge.svc,ai-knowledge-xinference.ai-knowledge.svc,.svc,.svc.cluster.local,.cluster.local"
             # parser 使用 pydantic env_prefix=PARSER_，无前缀变量会被忽略
             - name: PARSER_PORT
               value: "8090"

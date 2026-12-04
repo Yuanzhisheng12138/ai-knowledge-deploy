@@ -32,3 +32,6 @@ node_modules/
 
 # 日志
 *.log
+
+# 本地 Agent 工具目录（Copilot 会话生成，不属于项目产物）
+/skills/

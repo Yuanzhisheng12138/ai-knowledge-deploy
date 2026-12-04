@@ -31,7 +31,7 @@ except ImportError:  # pragma: no cover - 环境问题
 
 ROOT = Path(__file__).resolve().parent.parent
 
-EXPECTED_SERVICES = {"web", "server", "worker", "parser", "postgres", "minio", "nginx", "xinference"}
+EXPECTED_SERVICES = {"web", "server", "worker", "parser", "postgres", "minio", "nginx", "xinference", "mcp-grafana"}
 
 # server 仓库 internal/config applyEnv 中所有可转发变量（SERVER_PORT 因部署固定 8080 不转发）
 PROXY_ENV = {
@@ -85,6 +85,12 @@ SERVER_ENV = {
     "VISION_ALLOWED_HOSTS",
     "GRAFANA_ALLOWED_HOSTS",
     "GRAFANA_TOKEN",
+    "GRAFANA_MCP_URL",
+    "GRAFANA_MCP_TOKEN",
+    "GRAFANA_MCP_SCOPES",
+    "GRAFANA_MCP_ANONYMOUS_URL",
+    "GRAFANA_MCP_UPSTREAM_AUTH_CONFIGURED",
+    "GRAFANA_MCP_TARGETS",
     "GRAFANA_TIMEOUT_SECONDS",
     "GRAFANA_MAX_PANELS",
     "GRAFANA_MAX_QUERIES",
@@ -115,6 +121,7 @@ SERVER_SECRET_ENV = {
     "RERANK_API_KEY",
     "VISION_API_KEY",
     "GRAFANA_TOKEN",
+    "GRAFANA_MCP_TOKEN",
 }
 
 SERVER_CONFIG_ENV = SERVER_ENV - SERVER_SECRET_ENV

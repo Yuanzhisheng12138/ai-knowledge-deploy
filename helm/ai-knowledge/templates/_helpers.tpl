@@ -273,7 +273,7 @@ NO_PROXY：集群内 Service 名 + 回环地址 + 通用集群后缀。
 {{- define "ai-knowledge.noProxy" -}}
 {{- $name := include "ai-knowledge.fullname" . -}}
 {{- $ns := .Release.Namespace -}}
-{{- $hosts := list "localhost" "127.0.0.1" "::1"
+{{- $hosts := list "localhost" "127.0.0.1" "::1" "mcp-grafana"
     (printf "%s-server" $name) (printf "%s-worker" $name) (printf "%s-parser" $name)
     (printf "%s-web" $name) (printf "%s-postgresql" $name) (printf "%s-minio" $name)
     (printf "%s-xinference" $name) $name
