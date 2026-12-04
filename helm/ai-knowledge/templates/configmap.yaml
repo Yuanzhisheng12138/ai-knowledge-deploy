@@ -61,6 +61,8 @@ data:
   GRAFANA_MCP_SCOPES: {{ .Values.config.grafana.mcpScopes | quote }}
   GRAFANA_MCP_TARGETS: {{ .Values.config.grafana.mcpTargets | quote }}
   GRAFANA_ALLOWED_HOSTS: {{ .Values.config.grafana.allowedHosts | quote }}
+  GRAFANA_ANONYMOUS_PRIVATE_ORIGINS: {{ .Values.config.grafana.anonymousPrivateOrigins | quote }}
+  GRAFANA_MINI_DASHBOARD_SHARED_ORIGINS: {{ .Values.config.grafana.miniDashboardSharedOrigins | quote }}
   GRAFANA_TIMEOUT_SECONDS: {{ .Values.config.grafana.timeoutSeconds | quote }}
   GRAFANA_MAX_PANELS: {{ .Values.config.grafana.maxPanels | quote }}
   GRAFANA_MAX_QUERIES: {{ .Values.config.grafana.maxQueries | quote }}

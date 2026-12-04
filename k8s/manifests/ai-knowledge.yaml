@@ -430,6 +430,8 @@ data:
   GRAFANA_MCP_SCOPES: ""
   GRAFANA_MCP_TARGETS: ""
   GRAFANA_ALLOWED_HOSTS: ""
+  GRAFANA_ANONYMOUS_PRIVATE_ORIGINS: ""
+  GRAFANA_MINI_DASHBOARD_SHARED_ORIGINS: ""
   GRAFANA_TIMEOUT_SECONDS: "30"
   GRAFANA_MAX_PANELS: "20"
   GRAFANA_MAX_QUERIES: "50"
@@ -550,7 +552,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
+        checksum/config: c41b76b02794bbdbe58c819c39dc825b88977615c4a0e17175b02e95bb57839c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -679,7 +681,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
+        checksum/config: c41b76b02794bbdbe58c819c39dc825b88977615c4a0e17175b02e95bb57839c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -793,7 +795,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
+        checksum/config: c41b76b02794bbdbe58c819c39dc825b88977615c4a0e17175b02e95bb57839c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge
@@ -895,7 +897,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: af87eed1518bdc84fbc0f8638cfd42fc69eb1ac2aafec7661fd758c8c052a09c
+        checksum/config: c41b76b02794bbdbe58c819c39dc825b88977615c4a0e17175b02e95bb57839c
         checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
       labels:
         app.kubernetes.io/name: ai-knowledge

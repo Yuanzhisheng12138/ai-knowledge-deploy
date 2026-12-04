@@ -2,9 +2,9 @@
 
 ## 匿名 Grafana
 
-匿名取数从粘贴的链接读取实例地址。后端在建立连接时校验 DNS 解析结果并直接连接通过校验的公网 IP，阻止内网、回环和链路本地目标，禁止跟随重定向。
+匿名取数从粘贴的链接读取实例地址。后端只连接校验通过的公网 IP，以及部署侧配置的精确私网来源。私网来源使用 `GRAFANA_ANONYMOUS_PRIVATE_ORIGINS`（Helm 对应 `config.grafana.anonymousPrivateOrigins`），格式为 `http://grafana.example.internal=192.168.1.10`，多个映射用逗号分隔。只有协议、主机和端口一致时才使用固定的私网 IPv4，并保留原域名用于 HTTP 路由和 TLS 验证。回环、链路本地和其他未授权的内网目标仍会被拦截，客户端拒绝跟随重定向。
 
-在知识库详情的 **Grafana 监控 → 管理 mini Dashboard → 新建 mini Dashboard** 粘贴完整看板链接，勾选最多 50 个面板，填写组名和关键词。对话中粘贴外层看板链接并描述问题。系统先按 Grafana 实例地址、看板 UID 和组织筛选 mini Dashboard，再根据问题从匹配的面板组中选择一组。相同 UID 的跨区域看板可各自保存基础链接。后端使用链接中的设备变量和时间范围，并校验模板固定的数据桶等变量。
+在知识库详情的 **Grafana 监控 → 管理 mini Dashboard → 新建 mini Dashboard** 粘贴完整看板链接，勾选最多 50 个面板，填写组名和关键词。对话中粘贴外层看板链接并描述问题。系统先按实例地址、看板 UID 和组织筛选 mini Dashboard。通过部署配置 `GRAFANA_MINI_DASHBOARD_SHARED_ORIGINS`（Helm 对应 `config.grafana.miniDashboardSharedOrigins`）把已配置的私网来源加入同一互认组后，相同 UID 和组织的看板可跨区域复用模板。实际查询使用粘贴链接的域名、设备变量和时间，数据桶优先取链接参数，缺省取目标看板的默认值。跨区域查询前会核对面板编号和名称，编号变化时仅使用唯一的同名面板。对话模型先从描述提炼排查范围，再根据关键词、组名和面板名称，在匹配的 mini Dashboard 中选择相关面板。模型不可用时，唯一命中的模板名称或关键词仍可查询整组。
 
 匿名取数直接调用 Grafana HTTP API，适用于已开放匿名只读的看板和 InfluxDB 数据源。
 
