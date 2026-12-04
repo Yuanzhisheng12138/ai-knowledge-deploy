@@ -130,6 +130,8 @@ chart 关键能力：
 - `secret.create=true` 时 Secret 属于 release 资源，pre-install Job 早于创建，
   首次安装会失败；生产请用 `existingSecret`。
 
+需要 Grafana 按需取证时，见 [Grafana MCP 编排与配置](grafana-mcp.md)。
+
 ## 3. 纯 YAML（不使用 Helm）
 
 ```bash

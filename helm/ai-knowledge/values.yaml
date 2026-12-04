@@ -331,7 +331,12 @@ config:
     allowLinkFetch: "false"
     allowedHosts: ""
   grafana:
-    allowedHosts: ""
+    allowedHosts: "" # 认证连接的初始放行域名
+    mcpUrl: ""
+    mcpAnonymousUrl: ""
+    mcpUpstreamAuthConfigured: false
+    mcpScopes: ""
+    mcpTargets: ""
     timeoutSeconds: "30"
     maxPanels: "20"
     maxQueries: "50"
@@ -378,6 +383,7 @@ secret:
     # 观测证据相关凭据（可留空：匿名 Grafana 与回落 LLM 的视觉模型）
     visionApiKey: ""
     grafanaToken: ""
+    grafanaMcpToken: ""
 
 # -----------------------------------------------------------------------------
 # 可选依赖：PostgreSQL 16 + pgvector（生产建议使用托管数据库）

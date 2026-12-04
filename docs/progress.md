@@ -32,10 +32,15 @@
 - 观测证据：Grafana 面板链接与监控截图作为问答输入；面板数据经 HTTP API 取数
   （匿名只读），截图由视觉模型解析为证据表格；追问可沿用上一轮证据。
 - 会话删除：`DELETE /chat/sessions/{id}` 仅本人可删，删除后清理对象存储原图。
+- Grafana 集成：知识库级面板别名 / mini Dashboard / 授权范围管理；
+  取数支持匿名 HTTP 与 MCP 两条通道（匿名只允许公网地址，防 SSRF）；
+  对话支持 `/grafana <别名> <时长>` 命令与按需自动取数。
 - RAG：解析 → 切分 → embedding → 写入 chunks；检索为**向量与关键词并行召回**，用 RRF（Reciprocal Rank Fusion）融合去重后再 rerank 取 top_n；单路失败降级为另一路，两路都失败才报错；
   rerank 可选；LLM 支持 chat/responses 两种协议与 SSE 流式。
 - 迁移：`0001_init`、`0002_embedding_dim_1024`（1024 维 + 向量元数据 + 重新入队）、
-  `0003_observation_evidence`（观测证据与消息附件）。
+  `0003_observation_evidence`（观测证据与消息附件）、
+  `0004`~`0007`（Grafana 面板别名 / mini Dashboard / 授权范围）、
+  `0008`~`0009`（Grafana 设置与 IP 白名单，管理界面预留，当前由环境变量配置）。
 - 配置：`applyEnv` 覆盖全部运行参数（部署侧已全部转发，见 4.1）。
 
 ### 2.3 ai-knowledge-parser
@@ -60,7 +65,7 @@
 | 验证项 | 结果 | 方式 |
 | --- | --- | --- |
 | Compose 全栈启动 | 7 个容器 healthy | `podman ps` |
-| 数据库迁移 | `0001`~`0003` 均应用；`vector(1024)`；HNSW 存在 | `psql` 查询 |
+| 数据库迁移 | `0001`~`0009` 均应用；`vector(1024)`；HNSW 存在 | `psql` 查询 |
 | 注册/登录/建库 | 201 / 200 / 201 | curl |
 | 文档上传 | 201，状态 `pending → embedding → failed` | curl |
 | 无 Xinference 时的失败 | 明确错误：`... lookup xinference ... no such host`，任务重试 3 次后 failed | worker 日志 + DB |
@@ -119,12 +124,14 @@
 
 ### 6.1 各仓库状态
 
-| 仓库 | 分支 | HEAD | 提交主题 | 工作区 | 领先 origin |
-| --- | --- | --- | --- | --- | --- |
-| ai-knowledge-server | master | `fd0fc39` | merge: 观测证据问答与设备事件检索 | 干净 | 0 |
-| ai-knowledge-web | master | `dee01ed` | merge: 对话删除与 Grafana 观测证据前端 | 干净 | 0 |
-| ai-knowledge-parser | master | `cba2e32` | merge: CSV/TSV 完整解析与超限报错 | 干净 | 0 |
-| ai-knowledge-deploy | master | 以 `git log -1` 为准 | 本次文档同步提交 | 干净 | 0 |
+最后更新：2026-12-05（Grafana MCP 集成推送后）
+
+| 仓库 | 分支 | HEAD | 提交主题 | 工作区 |
+| --- | --- | --- | --- | --- |
+| ai-knowledge-server | master | `756e66d` | merge: Grafana MCP 深度集成 | 干净 |
+| ai-knowledge-web | master | `7594935` | merge: Grafana 面板配置界面与快捷提问 | 干净 |
+| ai-knowledge-parser | master | `cba2e32` | merge: CSV/TSV 完整解析与超限报错 | 干净 |
+| ai-knowledge-deploy | master | 以 `git log -1` 为准 | 本次文档同步提交 | 干净 |
 
 **四个仓库的 master 均已 push 到 GitHub，本地与 origin 同步（ahead=0）。**
 
@@ -132,13 +139,12 @@
 
 | 仓库 | 功能分支 |
 | --- | --- |
-| ai-knowledge-server | `feat/observation-evidence` |
-| ai-knowledge-web | `feat/observation-evidence` |
+| ai-knowledge-server | `feat/observation-evidence`、`feat/grafana-mcp` |
+| ai-knowledge-web | `feat/observation-evidence`、`feat/grafana-mcp` |
 | ai-knowledge-parser | `feat/csv-xlsx-support` |
+| ai-knowledge-deploy | `feat/grafana-mcp` |
 
 > deploy 仓库的 HEAD 会随文档提交前进，以 `git log -1` 为准。
-> 本轮首次推送的远端起始点：server `f19c05a`、web `127c3d8`、
-> parser `36ba887`、deploy `1c0cf59`。
 
 复现命令：
 
@@ -162,7 +168,7 @@ done
 - 本机 `.env`：`EMBEDDING_DIM=1024`、`EMBEDDING_TIMEOUT_SECONDS=300`
   （qemu 下 30 秒不够）、`EMBEDDING_BATCH_SIZE=8`、`LLM_*` 指向真实 deepseek 网关。
 - 数据库有测试数据：`users=4`、`knowledge_bases=4`、`documents=4`、
-  `document_chunks=7`（迁移 `0001`~`0003` 已应用）。
+  `document_chunks=7`（迁移 `0001`~`0009` 已应用）。
 
 自查命令：
 
