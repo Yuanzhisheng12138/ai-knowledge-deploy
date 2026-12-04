@@ -33,8 +33,12 @@
   （匿名只读），截图由视觉模型解析为证据表格；追问可沿用上一轮证据。
 - 会话删除：`DELETE /chat/sessions/{id}` 仅本人可删，删除后清理对象存储原图。
 - Grafana 集成：知识库级面板别名 / mini Dashboard / 授权范围管理；
-  取数支持匿名 HTTP 与 MCP 两条通道（匿名只允许公网地址，防 SSRF）；
+  取数支持匿名 HTTP 与 MCP 两条通道（匿名默认只允许公网地址，
+  可用 `GRAFANA_ANONYMOUS_PRIVATE_ORIGINS` 钉住特定内网实例）；
+  同 UID + 组织的看板可跨区域复用模板（`GRAFANA_MINI_DASHBOARD_SHARED_ORIGINS`）；
   对话支持 `/grafana <别名> <时长>` 命令与按需自动取数。
+- 时序分析：取数采样按 8 个时间桶聚合出首/末/最小/最大/均值，
+  并识别最大跳变与最长数据缺口；回答详略由问题本身决定。
 - RAG：解析 → 切分 → embedding → 写入 chunks；检索为**向量与关键词并行召回**，用 RRF（Reciprocal Rank Fusion）融合去重后再 rerank 取 top_n；单路失败降级为另一路，两路都失败才报错；
   rerank 可选；LLM 支持 chat/responses 两种协议与 SSE 流式。
 - 迁移：`0001_init`、`0002_embedding_dim_1024`（1024 维 + 向量元数据 + 重新入队）、
@@ -124,12 +128,12 @@
 
 ### 6.1 各仓库状态
 
-最后更新：2026-12-05（Grafana MCP 集成推送后）
+最后更新：2026-12-05（Grafana 曲线摘要与私网来源推送后）
 
 | 仓库 | 分支 | HEAD | 提交主题 | 工作区 |
 | --- | --- | --- | --- | --- |
-| ai-knowledge-server | master | `756e66d` | merge: Grafana MCP 深度集成 | 干净 |
-| ai-knowledge-web | master | `7594935` | merge: Grafana 面板配置界面与快捷提问 | 干净 |
+| ai-knowledge-server | master | `4bbfb22` | merge: Grafana 曲线摘要、私网来源与跨区域模板复用 | 干净 |
+| ai-knowledge-web | master | `2b57b90` | merge: 引用来源折叠与 mini Dashboard 文案修正 | 干净 |
 | ai-knowledge-parser | master | `cba2e32` | merge: CSV/TSV 完整解析与超限报错 | 干净 |
 | ai-knowledge-deploy | master | 以 `git log -1` 为准 | 本次文档同步提交 | 干净 |
 
@@ -139,10 +143,10 @@
 
 | 仓库 | 功能分支 |
 | --- | --- |
-| ai-knowledge-server | `feat/observation-evidence`、`feat/grafana-mcp` |
-| ai-knowledge-web | `feat/observation-evidence`、`feat/grafana-mcp` |
+| ai-knowledge-server | `feat/observation-evidence`、`feat/grafana-mcp`、`feat/grafana-origins-mini-routing` |
+| ai-knowledge-web | `feat/observation-evidence`、`feat/grafana-mcp`、`feat/citation-collapse` |
 | ai-knowledge-parser | `feat/csv-xlsx-support` |
-| ai-knowledge-deploy | `feat/grafana-mcp` |
+| ai-knowledge-deploy | `feat/grafana-mcp`、`feat/grafana-private-origins` |
 
 > deploy 仓库的 HEAD 会随文档提交前进，以 `git log -1` 为准。
 
